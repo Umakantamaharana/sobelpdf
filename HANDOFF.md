@@ -217,9 +217,9 @@ Load `dist/` unpacked once more and run the smoke test before uploading.
    all JavaScript and WASM are bundled.
 3. **Data usage:** declare that no user data is collected. Tick the certifications that
    data is not sold or transferred.
-4. **Privacy policy URL:** host `PRIVACY.md` publicly. The repo is private, so use a
-   public GitHub Gist, GitHub Pages from a separate public repo, or a Google Doc shared
-   with "Anyone with the link".
+4. **Privacy policy URL:** `https://sobelpdf.stirixo.com/privacy.html` (the website in
+   `website/`; keep it in sync with `PRIVACY.md`). Use `https://sobelpdf.stirixo.com`
+   as the listing's homepage and `/support.html` as the support URL.
 
 **Permission justifications** (paste per permission):
 

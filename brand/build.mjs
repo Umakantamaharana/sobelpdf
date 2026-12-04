@@ -9,6 +9,7 @@
  *   icons/icon48.png, icon128.png  ← logo.svg
  *   brand/wordmark.svg/.png, brand/wordmark-dark.png
  *   store/promo-440x280.png, store/marquee-1400x560.png
+ *   website/assets/og.png (1200×630 link preview), website/favicon.png, website/assets/mark.svg
  */
 import sharp from 'sharp';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -80,3 +81,10 @@ await png(wordmark({ ink: '#ffffff', muted: '#a9adb7' }), 1040, 256, 'brand/word
 
 await png(promo(440, 280), 440, 280, 'store/promo-440x280.png');
 await png(promo(1400, 560), 1400, 560, 'store/marquee-1400x560.png');
+
+// Website: link-preview image, favicon and the mark as a standalone SVG.
+await png(promo(1200, 630), 1200, 630, 'website/assets/og.png');
+await png(mark, 180, 180, 'website/assets/apple-touch-icon.png');
+await png(small, 32, 32, 'website/favicon.png');
+writeFileSync(join(root, 'website/assets/mark.svg'), mark);
+writeFileSync(join(root, 'website/assets/mark-small.svg'), small);
