@@ -29,6 +29,8 @@ export interface ToolbarItems {
   read: boolean;
   find: boolean;
   save: boolean;
+  print: boolean;
+  copyUrl: boolean;
   fullscreen: boolean;
   palette: boolean;
   settings: boolean;
@@ -275,6 +277,8 @@ export const COMMANDS: Command[] = [
   { id: 'nav.back', title: 'Back (after following a link)', category: 'Navigation', defaultKeys: 'alt+left' },
   { id: 'nav.forward', title: 'Forward', category: 'Navigation', defaultKeys: 'alt+right' },
   { id: 'view.toggleFit', title: 'Fit Width / Fit Page', category: 'View', defaultKeys: '' },
+  { id: 'file.print', title: 'Print PDF', category: 'General', defaultKeys: 'ctrl+p' },
+  { id: 'file.copyUrl', title: 'Copy PDF Link / Path', category: 'General', defaultKeys: 'ctrl+shift+c' },
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -331,7 +335,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     toolbarPosition: 'bottom',
     toolbarItems: {
       sidebar: true, zoom: true, fit: true, layout: false, rotate: false, annotate: true,
-      night: true, read: true, find: false, save: true, fullscreen: true, palette: false, settings: true,
+      night: true, read: true, find: false, save: true, print: true, copyUrl: true, fullscreen: true, palette: false, settings: true,
     },
     density: 'comfortable',
     distractionFree: false,

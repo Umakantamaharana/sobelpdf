@@ -489,19 +489,22 @@ export class TtsController {
     this.bar = document.createElement('div');
     this.bar.className = 'tts-bar';
     this.bar.innerHTML = `
-      <button class="tts-btn" data-act="prev" title="Previous sentence (Ctrl+←)" aria-label="Previous sentence">${icon('skip-back')}</button>
-      <button class="tts-btn tts-play" data-act="play" title="Play/Pause (Ctrl+Shift+U)" aria-label="Play or pause">${icon('play')}</button>
-      <button class="tts-btn" data-act="next" title="Next sentence (Ctrl+→)" aria-label="Next sentence">${icon('skip-forward')}</button>
-      <button class="tts-btn" data-act="stop" title="Stop" aria-label="Stop">${icon('stop-circle')}</button>
-      <button class="tts-btn" data-act="slower" title="Slower ([)" aria-label="Slower">${icon('minus')}</button>
-      <button class="tts-btn" data-act="faster" title="Faster (])" aria-label="Faster">${icon('plus')}</button>
-      <select class="tts-engine" title="Engine">
-        <option value="kokoro">Kokoro (neural)</option>
-        <option value="native">Browser voice</option>
-      </select>
-      <select class="tts-voice" title="Voice"></select>
-      <span class="tts-status"></span>
-      <button class="tts-btn tts-close" data-act="close" title="Close read-aloud (Esc)" aria-label="Close read-aloud">${icon('x')}</button>`;
+      <div class="tts-orb" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <div class="tts-controls">
+        <button class="tts-btn" data-act="prev" title="Previous sentence (Ctrl+←)" aria-label="Previous sentence">${icon('skip-back')}</button>
+        <button class="tts-btn tts-play" data-act="play" title="Play/Pause (Ctrl+Shift+U)" aria-label="Play or pause">${icon('play')}</button>
+        <button class="tts-btn" data-act="next" title="Next sentence (Ctrl+→)" aria-label="Next sentence">${icon('skip-forward')}</button>
+        <button class="tts-btn" data-act="stop" title="Stop" aria-label="Stop">${icon('stop-circle')}</button>
+        <button class="tts-btn" data-act="slower" title="Slower ([)" aria-label="Slower">${icon('minus')}</button>
+        <button class="tts-btn" data-act="faster" title="Faster (])" aria-label="Faster">${icon('plus')}</button>
+        <select class="tts-engine" title="Engine">
+          <option value="kokoro">Kokoro (neural)</option>
+          <option value="native">Browser voice</option>
+        </select>
+        <select class="tts-voice" title="Voice"></select>
+        <span class="tts-status"></span>
+        <button class="tts-btn tts-close" data-act="close" title="Close read-aloud (Esc)" aria-label="Close read-aloud">${icon('x')}</button>
+      </div>`;
     dock().register('tts', this.bar);
     this.statusEl = this.bar.querySelector('.tts-status')!;
     this.playBtn = this.bar.querySelector('.tts-play')!;
@@ -546,7 +549,10 @@ export class TtsController {
   }
 
   private setPlayIcon(): void {
-    this.playBtn.innerHTML = this.state === 'playing' ? icon('pause') : icon('play');
+    const playing = this.state === 'playing';
+    this.playBtn.innerHTML = playing ? icon('pause') : icon('play');
+    this.bar.classList.toggle('is-minimized', playing);
+    this.bar.classList.toggle('is-playing', playing);
   }
   private setStatus(msg: string): void {
     this.statusEl.textContent = msg;

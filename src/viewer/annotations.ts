@@ -240,6 +240,149 @@ export class AnnotationManager {
     }
   }
 
+  /**
+   * Composite all annotations for `pageNum` directly onto a print `<canvas>` in
+   * paper (light-theme) colours. Baking onto the canvas avoids Chrome's
+   * "Background graphics" stripping, `body.lumen-dark` blend overrides, and
+   * DOM-to-paper scaling drift.
+   */
+  async drawPageToCanvas(
+    pageNum: number,
+    canvas: HTMLCanvasElement,
+    rotation: number,
+    pageW: number,
+    pageH: number,
+  ): Promise<void> {
+    const pageAnnots = this.annots.filter((a) => a.page === pageNum);
+    if (!pageAnnots.length) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const rot = ((rotation % 360) + 360) % 360;
+    const swap = rot === 90 || rot === 270;
+    const sx = (swap ? canvas.height : canvas.width) / pageW;
+    const sy = (swap ? canvas.width : canvas.height) / pageH;
+
+    ctx.save();
+    if (rot === 90) {
+      ctx.translate(canvas.width, 0);
+      ctx.rotate(Math.PI / 2);
+    } else if (rot === 180) {
+      ctx.translate(canvas.width, canvas.height);
+      ctx.rotate(Math.PI);
+    } else if (rot === 270) {
+      ctx.translate(0, canvas.height);
+      ctx.rotate(-Math.PI / 2);
+    }
+    ctx.scale(sx, sy);
+
+    for (const a of pageAnnots) {
+      if (a.type === 'highlight' || a.type === 'underline' || a.type === 'strike') {
+        ctx.save();
+        if (a.type === 'highlight') {
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.globalAlpha = a.opacity;
+          ctx.fillStyle = a.color;
+          for (const r of a.rects) {
+            ctx.fillRect(r.x * pageW, r.y * pageH, r.w * pageW, r.h * pageH);
+          }
+        } else {
+          ctx.fillStyle = a.color;
+          for (const r of a.rects) {
+            const yLine = a.type === 'underline' ? r.y * pageH + r.h * pageH - 1.5 : r.y * pageH + (r.h * pageH) / 2 - 0.75;
+            ctx.fillRect(r.x * pageW, yLine, r.w * pageW, 1.5);
+          }
+        }
+        ctx.restore();
+      } else if (a.type === 'pen') {
+        if (a.points.length < 2) continue;
+        ctx.save();
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = a.width;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.points[0].x, a.points[0].y);
+        for (let i = 1; i < a.points.length; i++) ctx.lineTo(a.points[i].x, a.points[i].y);
+        ctx.stroke();
+        ctx.restore();
+      } else if (a.type === 'rectangle') {
+        ctx.save();
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = a.width;
+        ctx.strokeRect(a.box.x, a.box.y, a.box.w, a.box.h);
+        ctx.restore();
+      } else if (a.type === 'ellipse') {
+        ctx.save();
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = a.width;
+        ctx.beginPath();
+        ctx.ellipse(
+          a.box.x + a.box.w / 2,
+          a.box.y + a.box.h / 2,
+          Math.abs(a.box.w / 2),
+          Math.abs(a.box.h / 2),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        ctx.restore();
+      } else if (a.type === 'arrow') {
+        ctx.save();
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = a.width;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const ang = Math.atan2(a.to.y - a.from.y, a.to.x - a.from.x);
+        const head = Math.max(8, a.width * 4);
+        ctx.beginPath();
+        ctx.moveTo(a.from.x, a.from.y);
+        ctx.lineTo(a.to.x, a.to.y);
+        ctx.moveTo(a.to.x - head * Math.cos(ang - Math.PI / 6), a.to.y - head * Math.sin(ang - Math.PI / 6));
+        ctx.lineTo(a.to.x, a.to.y);
+        ctx.lineTo(a.to.x - head * Math.cos(ang + Math.PI / 6), a.to.y - head * Math.sin(ang + Math.PI / 6));
+        ctx.stroke();
+        ctx.restore();
+      } else if (a.type === 'note') {
+        ctx.save();
+        const nr = 7;
+        ctx.fillStyle = a.color;
+        ctx.beginPath();
+        ctx.arc(a.at.x, a.at.y, nr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
+        if (a.text) {
+          const size = Math.min(a.fontPts ?? 9, 24);
+          ctx.fillStyle = '#1a1a1a';
+          ctx.font = `${size}px ${FONT_STACKS[a.fontFamily ?? 'sans']}`;
+          ctx.textBaseline = 'middle';
+          drawWrappedText(ctx, a.text, a.at.x + nr + 5, a.at.y, Math.max(40, pageW - a.at.x - nr - 9), size * 1.3);
+        }
+        ctx.restore();
+      } else if (a.type === 'textbox') {
+        if (!a.text) continue;
+        ctx.save();
+        ctx.fillStyle = a.color;
+        ctx.font = `${a.fontPts}px ${FONT_STACKS[a.fontFamily ?? 'sans']}`;
+        ctx.textBaseline = 'top';
+        drawWrappedText(ctx, a.text, a.at.x + 4, a.at.y + 2, Math.max(40, pageW - a.at.x - 8), a.fontPts * 1.35);
+        ctx.restore();
+      } else if (a.type === 'stamp') {
+        try {
+          const img = await loadImage(a.dataUrl);
+          ctx.drawImage(img, a.box.x, a.box.y, a.box.w, a.box.h);
+        } catch {
+          // Ignore broken stamp image data during print.
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
   private renderAnnot(ov: Overlay, a: Annot): void {
     if (a.type === 'highlight' || a.type === 'underline' || a.type === 'strike') {
       for (const r of a.rects) {
@@ -1158,4 +1301,43 @@ function annotBounds(a: Annot, pw: number, ph: number): { x0: number; y0: number
       return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
     }
   }
+}
+
+function drawWrappedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+): void {
+  let cy = y;
+  for (const para of text.split('\n')) {
+    if (!para) {
+      cy += lineHeight;
+      continue;
+    }
+    let line = '';
+    for (const word of para.split(/( +)/)) {
+      const test = line + word;
+      if (line && ctx.measureText(test).width > maxWidth) {
+        ctx.fillText(line.trimEnd(), x, cy);
+        line = word.trimStart();
+        cy += lineHeight;
+      } else {
+        line = test;
+      }
+    }
+    if (line) ctx.fillText(line, x, cy);
+    cy += lineHeight;
+  }
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Image load failed'));
+    img.src = src;
+  });
 }

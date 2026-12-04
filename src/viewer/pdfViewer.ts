@@ -143,7 +143,11 @@ export class PDFViewer {
    * once the document is parsed but before the first layout, with its
    * fingerprint — the place to restore a saved page / zoom into `state`.
    */
-  async load(url: string, onOpen?: (fingerprint: string) => Promise<void> | void): Promise<void> {
+  async load(
+    url: string,
+    onOpen?: (fingerprint: string) => Promise<void> | void,
+    onProgress?: (loaded: number, total: number) => void,
+  ): Promise<void> {
     // Resolve bundled pdf.js assets to absolute extension URLs. Relative paths
     // would resolve against the viewer's subfolder (…/src/viewer/) and 404; the
     // assets ship at the extension root under /pdfjs/ (see public/pdfjs).
@@ -155,6 +159,9 @@ export class PDFViewer {
       standardFontDataUrl: `${assetBase}standard_fonts/`,
       useSystemFonts: true,
     });
+    if (onProgress) {
+      task.onProgress = (p: { loaded: number; total?: number }) => onProgress(p.loaded, p.total ?? 0);
+    }
     this.doc = await task.promise;
     this.state.pageCount = this.doc.numPages;
     await onOpen?.(this.fingerprint());
@@ -1067,6 +1074,21 @@ export class PDFViewer {
   /** Stable per-document id for persisting annotations. */
   fingerprint(): string {
     return this.doc?.fingerprints?.[0] ?? 'unknown';
+  }
+
+  /** Best available title: PDF Info/XMP metadata, falling back to `fallbackName`. */
+  async getTitle(fallbackName?: string): Promise<string> {
+    if (!this.doc) return fallbackName?.trim() || '';
+    try {
+      const { info, metadata } = await this.doc.getMetadata();
+      const rawInfo = (info as Record<string, unknown> | undefined)?.Title;
+      if (typeof rawInfo === 'string' && rawInfo.trim()) return rawInfo.trim();
+      const xmp = metadata?.get('dc:title');
+      if (typeof xmp === 'string' && xmp.trim()) return xmp.trim();
+    } catch {
+      // Malformed metadata shouldn't block title fallback.
+    }
+    return fallbackName?.trim() || '';
   }
 
   /**

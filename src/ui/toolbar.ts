@@ -68,6 +68,8 @@ const GROUPS: Group[] = [
   { key: 'read', label: 'Read aloud', buttons: [{ cmd: 'tts.playPause', ico: 'volume-2', title: 'Read aloud (Ctrl+Shift+U)' }] },
   { key: 'find', label: 'Find', buttons: [{ cmd: 'search.open', ico: 'search', title: 'Find (Ctrl+F)' }] },
   { key: 'save', label: 'Save', buttons: [{ cmd: 'annot.export', ico: 'save', title: 'Save a copy with annotations (Ctrl+S)' }] },
+  { key: 'print', label: 'Print', buttons: [{ cmd: 'file.print', ico: 'printer', title: 'Print (Ctrl+P)' }] },
+  { key: 'copyUrl', label: 'Copy link', buttons: [{ cmd: 'file.copyUrl', ico: 'link', title: 'Copy PDF link (Ctrl+Shift+C)' }] },
   { key: 'fullscreen', label: 'Full screen', buttons: [{ cmd: 'view.presentation', ico: 'maximize', title: 'Full screen (F5)' }] },
   { key: 'palette', label: 'Command palette', buttons: [{ cmd: 'app.commandPalette', ico: 'command', title: 'Command palette (Ctrl+K)' }] },
   { key: 'settings', label: 'Settings', buttons: [{ cmd: 'app.settings', ico: 'settings', title: 'Settings (Ctrl+,)' }] },

@@ -83,23 +83,25 @@ export class DarkModeEngine {
     const g = Math.round(clamp((white - 0.5) * c + 0.5, 0, 1) * 255);
 
     const css = `
-      .pdf-scroll.dark-active { background: ${preset.background}; }
-      .pdf-scroll.dark-active .pdf-page { background: rgb(${g}, ${g}, ${g}); }
-      body.lumen-dark { --lumen-bg: ${preset.background}; }
-      .pdf-scroll.dark-active .pdf-canvas { filter: ${invertFilter}; }
-      body.lumen-dark .sb-thumb { filter: ${invertFilter}; }
-      ${
-        dm.mode === 'custom-colors'
-          ? `.pdf-scroll.dark-active .pdf-page::after {
-               content: ''; position: absolute; inset: 0; pointer-events: none;
-               background: ${preset.background};
-               mix-blend-mode: multiply; }
-             .pdf-scroll.dark-active .pdf-page { color: ${preset.foreground}; }`
-          : `.pdf-scroll.dark-active .pdf-page::after {
-               content: ''; position: absolute; inset: 0; pointer-events: none;
-               mix-blend-mode: screen;
-               background: ${preset.background};
-               opacity: 0.0; }`
+      @media screen {
+        .pdf-scroll.dark-active { background: ${preset.background}; }
+        .pdf-scroll.dark-active .pdf-page { background: rgb(${g}, ${g}, ${g}); }
+        body.lumen-dark { --lumen-bg: ${preset.background}; }
+        .pdf-scroll.dark-active .pdf-canvas { filter: ${invertFilter}; }
+        body.lumen-dark .sb-thumb { filter: ${invertFilter}; }
+        ${
+          dm.mode === 'custom-colors'
+            ? `.pdf-scroll.dark-active .pdf-page::after {
+                 content: ''; position: absolute; inset: 0; pointer-events: none;
+                 background: ${preset.background};
+                 mix-blend-mode: multiply; }
+               .pdf-scroll.dark-active .pdf-page { color: ${preset.foreground}; }`
+            : `.pdf-scroll.dark-active .pdf-page::after {
+                 content: ''; position: absolute; inset: 0; pointer-events: none;
+                 mix-blend-mode: screen;
+                 background: ${preset.background};
+                 opacity: 0.0; }`
+        }
       }
     `;
     this.styleEl.textContent = css;

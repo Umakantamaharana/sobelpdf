@@ -228,6 +228,7 @@ Load `dist/` unpacked once more and run the smoke test before uploading.
 | `storage` | Saves the user's settings and annotations locally. |
 | `unlimitedStorage` | Annotations can include images (signatures/stamps), and the optional on-device voice model (up to ~330 MB) is cached for offline use. |
 | `declarativeNetRequest` | Opens links to `.pdf` files in the extension's PDF viewer instead of the default viewer. |
+| `webRequest` | Inspects response `Content-Type` headers on top-level navigations so PDFs without a `.pdf` URL extension (such as arXiv or IEEE Xplore) also open in the viewer. |
 | `contextMenus` | Adds "Open in sobelpdf" to the right-click menu for PDF links. |
 | Host permission `<all_urls>` | The reader must fetch and display PDF files from whichever website the user opens them on. Content is processed locally and never transmitted. |
 

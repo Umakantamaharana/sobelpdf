@@ -15,6 +15,7 @@ import type { FitMode } from '../core/schema';
 import { DarkModeEngine } from './darkmode';
 import { SearchController } from './search';
 import { AnnotationManager } from './annotations';
+import { printDocument } from './print';
 import { TtsController } from './tts';
 import { Toolbar } from '../ui/toolbar';
 import { AnnotationBar } from '../ui/annotationBar';
@@ -28,6 +29,8 @@ import { SettingsDrawer } from '../ui/settingsDrawer';
 
 /** In-reader settings panel (left slide-in), created on boot. */
 let settingsDrawer: SettingsDrawer;
+/** Original source URL/path of the currently open PDF (for Copy Link). */
+let currentFileUrl: string | null = null;
 import './viewer.css';
 
 async function main() {
@@ -128,6 +131,7 @@ async function main() {
     showDropZone(pdf, annot);
     return;
   }
+  currentFileUrl = file;
   try {
     await openDocument(pdf, annot, file);
   } catch (err) {
@@ -205,6 +209,8 @@ function registerCommands(
     'annot.undo': () => annot.undo(),
     'annot.redo': () => annot.redo(),
     'annot.export': () => annot.exportPdf(),
+    'file.print': () => void printDocument(pdf, annot, toast),
+    'file.copyUrl': () => void copyCurrentUrl(),
 
     // Search
     'search.open': () => search.show(window.getSelection()?.toString().trim() || ''),
@@ -266,19 +272,67 @@ function resolveFileParam(): string | null {
 const viewKey = (fp: string) => `sobelpdf.view.${fp}`;
 let viewSaver: (() => void) | null = null;
 
-async function openDocument(pdf: PDFViewer, annot: AnnotationManager, url: string): Promise<void> {
-  await pdf.load(url, async (fp) => {
-    const saved = (await chrome.storage.local.get(viewKey(fp)))[viewKey(fp)] as
-      | { page?: number; fit?: FitMode; scale?: number }
-      | undefined;
-    if (!saved) return;
-    if (settings.get<boolean>('general.rememberLastPage') && saved.page) pdf.state.page = saved.page;
-    if (settings.get<boolean>('general.restoreZoom') && saved.fit) {
-      pdf.state.fit = saved.fit;
-      if (saved.fit === 'actual' && saved.scale) pdf.state.scale = saved.scale;
-    }
-  });
-  await annot.load();
+function filenameFromUrl(url: string): string {
+  if (url.startsWith('blob:') || url.startsWith('data:')) return '';
+  try {
+    const seg = new URL(url, location.href).pathname.split('/').pop() ?? '';
+    return decodeURIComponent(seg);
+  } catch {
+    return '';
+  }
+}
+
+async function openDocument(
+  pdf: PDFViewer,
+  annot: AnnotationManager,
+  url: string,
+  displayName?: string,
+): Promise<void> {
+  const loadWrap = document.getElementById('loading');
+  const loadBar = loadWrap?.querySelector<HTMLElement>('.load-progress');
+  const loadFill = loadWrap?.querySelector<HTMLElement>('.load-progress-fill');
+  const loadPill = loadWrap?.querySelector<HTMLElement>('.load-pill');
+  if (loadWrap && loadBar && loadFill && loadPill) {
+    loadWrap.hidden = false;
+    loadBar.classList.add('is-indeterminate');
+    loadFill.style.width = '';
+    loadPill.textContent = 'Loading PDF…';
+  }
+
+  try {
+    await pdf.load(
+      url,
+      async (fp) => {
+        const saved = (await chrome.storage.local.get(viewKey(fp)))[viewKey(fp)] as
+          | { page?: number; fit?: FitMode; scale?: number }
+          | undefined;
+        if (!saved) return;
+        if (settings.get<boolean>('general.rememberLastPage') && saved.page) pdf.state.page = saved.page;
+        if (settings.get<boolean>('general.restoreZoom') && saved.fit) {
+          pdf.state.fit = saved.fit;
+          if (saved.fit === 'actual' && saved.scale) pdf.state.scale = saved.scale;
+        }
+      },
+      (loaded, total) => {
+        if (!loadBar || !loadFill || !loadPill) return;
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((loaded / total) * 100));
+          loadBar.classList.remove('is-indeterminate');
+          loadFill.style.width = `${pct}%`;
+          loadPill.textContent = `Loading PDF… ${pct}%`;
+        } else if (loaded > 0) {
+          const mb = (loaded / (1024 * 1024)).toFixed(1);
+          loadPill.textContent = `Loading PDF… ${mb} MB`;
+        }
+      },
+    );
+    await annot.load();
+    void pdf.getTitle(displayName ?? filenameFromUrl(url)).then((title) => {
+      document.title = title ? `${title} — sobelpdf` : 'sobelpdf';
+    });
+  } finally {
+    if (loadWrap) loadWrap.hidden = true;
+  }
 
   // Remember where the reader is (debounced) for next time.
   if (!viewSaver) {
@@ -300,8 +354,9 @@ function showDropZone(pdf: PDFViewer, annot: AnnotationManager) {
   dz.hidden = false;
   const onFile = (file: File) => {
     const url = URL.createObjectURL(file);
+    currentFileUrl = url;
     dz.hidden = true;
-    openDocument(pdf, annot, url)
+    openDocument(pdf, annot, url, file.name)
       .catch((err) => {
         console.error(err);
         dz.hidden = false;
@@ -324,6 +379,23 @@ function showError(msg: string) {
   const el = document.getElementById('error')!;
   el.hidden = false;
   el.textContent = `Could not open PDF: ${msg}`;
+}
+
+async function copyCurrentUrl(): Promise<void> {
+  if (!currentFileUrl) {
+    toast('Open a PDF first');
+    return;
+  }
+  if (currentFileUrl.startsWith('blob:') || currentFileUrl.startsWith('data:')) {
+    toast('Dropped local file has no shareable URL');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(currentFileUrl);
+    toast('Copied PDF link ✓');
+  } catch {
+    toast('Could not copy link');
+  }
 }
 
 /** One message at a time, above the toolbar; fades in and out (ui/motion.ts). */

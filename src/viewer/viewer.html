@@ -21,6 +21,13 @@
         </div>
       </div>
 
+      <div id="loading" class="load-overlay" hidden>
+        <div class="load-progress is-indeterminate" aria-hidden="true">
+          <div class="load-progress-fill"></div>
+        </div>
+        <div class="load-pill glass" role="status" aria-live="polite">Loading PDF…</div>
+      </div>
+
       <div id="error" class="error-banner" hidden></div>
     </main>
     <script type="module" src="./viewer.ts"></script>
