@@ -18,6 +18,11 @@ import { AnnotationManager } from './annotations';
 import { printDocument, isPreparingPrint, cancelPrint, installPrintGuard } from './print';
 import { TtsController } from './tts';
 import { Toolbar } from '../ui/toolbar';
+import { platform } from '../platform';
+import { HomeScreen } from '../ui/home';
+import {
+  getRecent, putRecent, touchRecent, removeRecent, loadRecentFile, grantRecentAccess, stashPending, takePending,
+} from '../core/recents';
 import { AnnotationBar } from '../ui/annotationBar';
 import { DisplayPanel } from '../ui/displayPanel';
 import { SidebarPanel } from '../ui/sidebarPanel';
@@ -83,14 +88,14 @@ async function main() {
   // Popup switch turned off: hand this tab to the browser's own PDF viewer
   // straight away (no reload needed), keeping the current page.
   settings.subscribe('general.enabled', () => {
-    if (settings.get<boolean>('general.enabled') !== false) return;
+    if (platform.kind !== 'extension' || settings.get<boolean>('general.enabled') !== false) return;
     const url = currentFileUrl;
     if (!url || !/^(?:https?|file):/i.test(url)) {
       toast('sobelpdf is off — this file was opened here directly, so it stays in sobelpdf');
       return;
     }
     const target = `${url.split('#')[0]}#page=${pdf.state.page}`;
-    void chrome.runtime.sendMessage({ type: 'switch-to-native', url: target }).catch(() => location.replace(target));
+    void platform.message({ type: 'switch-to-native', url: target }).then((r) => r ?? location.replace(target));
   });
 
   // Re-apply keybindings whenever the keymap changes in settings.
@@ -140,13 +145,219 @@ async function main() {
     { passive: false },
   );
 
-  const resolved = resolveFileParam();
-  if (!resolved) {
-    showDropZone(pdf, annot);
-    return;
+  installTouchZoom(scroll, pdf);
+
+  // ---- Home screen, opening files, recents ----------------------------------
+  // Every document opens as its own page load (`?file=`, `?local=`, `?recent=`),
+  // so Back returns to the home screen and nothing leaks between documents.
+  const home = new HomeScreen({
+    openFile: (file, handle) => void navigateToLocal(file, handle),
+    openUrl: (url) => location.assign(readerUrl({ file: url })),
+    openRecent: async (item) => {
+      if (item.source === 'url' && item.url) return location.assign(readerUrl({ file: item.url }));
+      // Ask for file access now, while the click still counts as a user gesture.
+      if (!(await grantRecentAccess(item.fp))) {
+        toast(`Couldn't reopen "${item.name}" — choose it again`);
+        await removeRecent(item.fp);
+        void home.pickFile();
+        return;
+      }
+      location.assign(readerUrl({ recent: item.fp }));
+    },
+    command: (id) => void commands.dispatch(id),
+  });
+  home.installDrop();
+  commands.registerAll({
+    'app.home': () => location.assign(readerUrl({})),
+    'app.openFile': () => void home.pickFile(),
+  });
+
+  const params = new URLSearchParams(location.search);
+  const localId = params.get('local');
+  const recentFp = params.get('recent');
+  if (localId) {
+    const pending = await takePending(localId);
+    if (pending) return openLocal(pdf, annot, pending.file, pending.handle);
+    // Reloaded after the hand-over: nothing pending any more.
+    history.replaceState(null, '', readerUrl({}));
+  } else if (recentFp) {
+    const item = await getRecent(recentFp);
+    if (item?.source === 'url' && item.url) return void location.replace(readerUrl({ file: item.url }));
+    const file = item ? await loadRecentFile(recentFp) : null;
+    if (item && file) return openLocal(pdf, annot, file, null, item.name);
+    toast('That file is no longer available — choose it again');
+    history.replaceState(null, '', readerUrl({}));
+  } else {
+    const resolved = resolveFileParam();
+    if (resolved) {
+      currentFileUrl = resolved.url;
+      await openFromUrl(pdf, annot, resolved.url, resolved.initialPage);
+      return;
+    }
   }
-  currentFileUrl = resolved.url;
-  await openFromUrl(pdf, annot, resolved.url, resolved.initialPage);
+
+  // Installed web app opened with a file ("Open with sobelpdf", PWA file_handlers).
+  const lq = (window as any).launchQueue;
+  if (lq?.setConsumer) {
+    lq.setConsumer(async (params: { files?: FileSystemFileHandle[] }) => {
+      const h = params.files?.[0];
+      if (!h || pdf.getDocument()) return;
+      home.hide();
+      await openLocal(pdf, annot, await h.getFile(), h);
+    });
+  }
+  document.title = 'sobelpdf';
+  await home.show();
+}
+
+/**
+ * Touch screens: pinch zooms the document (not the whole UI; CSS
+ * `touch-action: pan-x pan-y` on the scroller hands pinches to us), anchored
+ * on the point between the fingers, through the same GPU-preview zoom as
+ * Ctrl+wheel. Double-tap zooms in 2× at the tap, or back to fit width.
+ * Both stay out of the way while an annotation tool is active.
+ */
+function installTouchZoom(scroll: HTMLElement, pdf: PDFViewer): void {
+  let pinch: { dist: number; scale: number; at: { x: number; y: number } } | null = null;
+  let lastTap = { t: 0, x: 0, y: 0 };
+  let tapStart: { x: number; y: number; moved: boolean } | null = null;
+  const dist = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  const busy = () => document.body.classList.contains('annot-active') || !pdf.getDocument();
+
+  scroll.addEventListener('touchstart', (e) => {
+    if (busy()) return;
+    if (e.touches.length === 2) {
+      const [a, b] = [e.touches[0], e.touches[1]];
+      pinch = {
+        dist: dist(a, b) || 1,
+        scale: pdf.state.scale,
+        at: { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 },
+      };
+      tapStart = null;
+    } else if (e.touches.length === 1) {
+      tapStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: false };
+    }
+  }, { passive: true });
+
+  scroll.addEventListener('touchmove', (e) => {
+    if (tapStart && e.touches.length === 1) {
+      const t = e.touches[0];
+      if (Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) > 12) tapStart.moved = true;
+    }
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const ratio = dist(e.touches[0], e.touches[1]) / pinch.dist;
+    void pdf.setZoom(pinch.scale * ratio, { at: pinch.at });
+  }, { passive: false });
+
+  scroll.addEventListener('touchend', (e) => {
+    if (e.touches.length < 2) pinch = null;
+    if (e.touches.length > 0 || !tapStart || tapStart.moved || busy()) {
+      if (e.touches.length === 0) tapStart = null;
+      return;
+    }
+    const { x, y } = tapStart;
+    tapStart = null;
+    const now = performance.now();
+    if (now - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
+      lastTap.t = 0;
+      e.preventDefault(); // no synthetic dblclick (word selection)
+      if (pdf.state.fit === 'actual') void pdf.setFit('width');
+      else void pdf.setZoom(pdf.state.scale * 2, { animate: true, at: { x, y } });
+    } else {
+      lastTap = { t: now, x, y };
+    }
+  });
+}
+
+/** URL of this reader page with one of: a link, a pending local file, a recent document. */
+function readerUrl(q: { file?: string; local?: string; recent?: string }): string {
+  const base = location.pathname;
+  if (q.file) return `${base}?file=${encodeURIComponent(q.file)}`;
+  if (q.local) return `${base}?local=${encodeURIComponent(q.local)}`;
+  if (q.recent) return `${base}?recent=${encodeURIComponent(q.recent)}`;
+  return base;
+}
+
+async function navigateToLocal(file: File, handle?: FileSystemFileHandle | null): Promise<void> {
+  try {
+    const id = await stashPending(file, handle);
+    location.assign(readerUrl({ local: id }));
+  } catch {
+    toast("Couldn't open that file here — storage is blocked in this window");
+  }
+}
+
+/** Open a File (picked, dropped, from Recent or from the OS) in this page. */
+async function openLocal(
+  pdf: PDFViewer,
+  annot: AnnotationManager,
+  file: File,
+  handle: FileSystemFileHandle | null,
+  name = file.name,
+): Promise<void> {
+  const url = URL.createObjectURL(file);
+  currentFileUrl = url;
+  try {
+    await openDocument(pdf, annot, url, name, undefined, { file, handle });
+    // Reloading the tab reopens it from Recent (the pending hand-over is gone).
+    if (settings.get<boolean>('general.recentFiles') !== false) {
+      history.replaceState(null, '', readerUrl({ recent: pdf.fingerprint() }));
+    }
+  } catch (err) {
+    logOpenFailure(err);
+    showError(String(err));
+  }
+}
+
+/** Record the open document on the home screen (and its thumbnail, once idle). */
+async function recordRecent(
+  pdf: PDFViewer,
+  name: string,
+  url: string,
+  local?: { file?: File | null; handle?: FileSystemFileHandle | null },
+): Promise<void> {
+  if (settings.get<boolean>('general.recentFiles') === false) return;
+  const fp = pdf.fingerprint();
+  const remote = /^(?:https?|file):/i.test(url);
+  const prev = await getRecent(fp);
+  await putRecent(
+    {
+      fp,
+      name: name || prev?.name || 'Untitled PDF',
+      url: remote ? url : undefined,
+      source: remote ? 'url' : 'none',
+      page: pdf.state.page,
+      pageCount: pdf.state.pageCount,
+      openedAt: Date.now(),
+      thumb: prev?.thumb,
+    },
+    remote ? null : (local?.handle ?? local?.file ?? null),
+  );
+  if (prev?.thumb) return;
+  await pdf.whenIdle();
+  const thumb = await makeThumb(pdf);
+  if (thumb) await touchRecent(fp, { thumb });
+}
+
+/** Small JPEG of page 1 for the home screen (rendered off-screen, ~220 px wide). */
+async function makeThumb(pdf: PDFViewer): Promise<string | undefined> {
+  try {
+    const doc = pdf.getDocument();
+    if (!doc) return;
+    const page = await doc.getPage(1);
+    const vp1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: 220 / vp1.width });
+    const c = document.createElement('canvas');
+    c.width = Math.round(vp.width);
+    c.height = Math.round(vp.height);
+    await page.render({ canvasContext: c.getContext('2d', { alpha: false })!, viewport: vp }).promise;
+    const out = c.toDataURL('image/jpeg', 0.72);
+    c.width = 0;
+    return out;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -163,29 +374,30 @@ async function openFromUrl(pdf: PDFViewer, annot: AnnotationManager, url: string
   const attempt = () => openDocument(pdf, annot, url, undefined, initialPage);
   if (/^https?:/i.test(url)) {
     // Send the Referer the file server expects with the reader's own fetch.
-    await chrome.runtime
-      .sendMessage({ type: 'prepare-fetch', url, referer: expectedReferer(url) })
-      .catch(() => {});
+    await platform.message({ type: 'prepare-fetch', url, referer: expectedReferer(url) });
   }
   try {
     await attempt();
-    void chrome.runtime.sendMessage({ type: 'reader-opened' }).catch(() => {});
+    void platform.message({ type: 'reader-opened' });
     return;
   } catch (err) {
     logOpenFailure(err);
     const msg = String(err);
-    if (/^https?:/i.test(url) && /InvalidPDF|UnexpectedResponse|MissingPDF|Failed to fetch|NetworkError/i.test(msg)) {
+    // Extension only: a site check / refusal is handed to the service worker.
+    // (The web app can't open the site in-place; it shows the error with an
+    // "Open original" link instead.)
+    if (platform.kind === 'extension' && /^https?:/i.test(url) && /InvalidPDF|UnexpectedResponse|MissingPDF|Failed to fetch|NetworkError/i.test(msg)) {
       const guard = `sobelpdf.autoBypass:${url}`;
       if (!sessionStorage.getItem(guard)) {
         sessionStorage.setItem(guard, '1');
         toast('This site wants a browser check first — opening the original page…');
-        setTimeout(() => void chrome.runtime.sendMessage({ type: 'open-original-bypass', url, auto: true }), 700);
+        setTimeout(() => void platform.message({ type: 'open-original-bypass', url, auto: true }), 700);
         return;
       }
       // Already tried the site's own page and the reader is still refused:
       // show the PDF in Chrome's viewer rather than leave a dead end.
       toast("This site won't let sobelpdf download the PDF — opening it in Chrome's viewer…");
-      setTimeout(() => void chrome.runtime.sendMessage({ type: 'open-original-bypass', url, auto: false }), 900);
+      setTimeout(() => void platform.message({ type: 'open-original-bypass', url, auto: false }), 900);
       return;
     }
     if (/^file:/i.test(url)) {
@@ -498,6 +710,7 @@ async function openDocument(
   url: string,
   displayName?: string,
   initialPage?: number,
+  local?: { file?: File | null; handle?: FileSystemFileHandle | null },
 ): Promise<void> {
   const loadWrap = document.getElementById('loading');
   const loadBar = loadWrap?.querySelector<HTMLElement>('.load-progress');
@@ -514,9 +727,7 @@ async function openDocument(
     await pdf.load(
       url,
       async (fp) => {
-        const saved = (await chrome.storage.local.get(viewKey(fp)))[viewKey(fp)] as
-          | { page?: number; fit?: FitMode; scale?: number }
-          | undefined;
+        const saved = await platform.local.get<{ page?: number; fit?: FitMode; scale?: number }>(viewKey(fp));
         if (saved) {
           if (settings.get<boolean>('general.rememberLastPage') && saved.page) pdf.state.page = saved.page;
           if (settings.get<boolean>('general.restoreZoom') && saved.fit) {
@@ -543,6 +754,7 @@ async function openDocument(
     annot.fileName = displayName ?? filenameFromUrl(url);
     void pdf.getTitle(displayName ?? filenameFromUrl(url)).then((title) => {
       document.title = title ? `${title} — sobelpdf` : 'sobelpdf';
+      void recordRecent(pdf, displayName ?? (filenameFromUrl(url) || title), url, local);
     });
   } finally {
     if (loadWrap) loadWrap.hidden = true;
@@ -551,42 +763,28 @@ async function openDocument(
   // Remember where the reader is (debounced) for next time.
   if (!viewSaver) {
     let t: number | undefined;
+    const save = () => {
+      clearTimeout(t);
+      t = undefined;
+      if (!pdf.getDocument()) return;
+      const { page, fit, scale } = pdf.state;
+      void platform.local.set({ [viewKey(pdf.fingerprint())]: { page, fit, scale } });
+      void touchRecent(pdf.fingerprint(), { page, pageCount: pdf.state.pageCount, openedAt: Date.now() });
+    };
     viewSaver = () => {
       clearTimeout(t);
-      t = window.setTimeout(() => {
-        if (!pdf.getDocument()) return;
-        const { page, fit, scale } = pdf.state;
-        void chrome.storage.local.set({ [viewKey(pdf.fingerprint())]: { page, fit, scale } });
-      }, 800);
+      t = window.setTimeout(save, 800);
     };
     pdf.onChange(viewSaver);
+    // Closing / reloading / switching away within the debounce still saves.
+    const flush = () => {
+      if (t !== undefined) save();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flush();
+    });
   }
-}
-
-function showDropZone(pdf: PDFViewer, annot: AnnotationManager) {
-  const dz = document.getElementById('dropzone')!;
-  dz.hidden = false;
-  const onFile = (file: File) => {
-    const url = URL.createObjectURL(file);
-    currentFileUrl = url;
-    dz.hidden = true;
-    openDocument(pdf, annot, url, file.name)
-      .catch((err) => {
-        logOpenFailure(err);
-        dz.hidden = false;
-        showError(String(err));
-      });
-  };
-  dz.addEventListener('dragover', (e) => e.preventDefault());
-  dz.addEventListener('drop', (e) => {
-    e.preventDefault();
-    const f = e.dataTransfer?.files?.[0];
-    if (f) onFile(f);
-  });
-  (dz.querySelector('input[type=file]') as HTMLInputElement)?.addEventListener('change', (e) => {
-    const f = (e.target as HTMLInputElement).files?.[0];
-    if (f) onFile(f);
-  });
 }
 
 interface ErrorAction { label: string; run: () => void }
@@ -607,11 +805,26 @@ function showError(msg: string, actions?: ErrorAction[], prefix = true) {
 
   const text = document.createElement('span');
   const isNonPdf = /InvalidPDFException|UnexpectedResponseException|MissingPDFException/i.test(msg);
-  text.textContent = !prefix
-    ? msg
-    : isNonPdf
-      ? `Could not open PDF: ${msg} (The server may have returned an HTML page, login wall, or security check.)`
-      : `Could not open PDF: ${msg}`;
+  // Web app: most websites don't let other sites read their files (CORS), and
+  // the browser reports that only as a failed fetch. Say what to do instead.
+  const blockedByHost =
+    platform.kind === 'web' && prefix && !actions && /Failed to fetch|NetworkError/i.test(msg) &&
+    !!currentFileUrl && /^https?:/i.test(currentFileUrl) && new URL(currentFileUrl).origin !== location.origin;
+  if (blockedByHost) {
+    text.textContent = `${new URL(currentFileUrl!).hostname} doesn't let other websites open its PDFs. ` +
+      'Open it there and download it, then open the downloaded file here. (The Chrome extension can open it directly.)';
+    actions = [
+      { label: 'Open original', run: () => void window.open(currentFileUrl!, '_blank', 'noopener') },
+      { label: 'Open a file', run: () => commands.dispatch('app.openFile') },
+    ];
+    prefix = false;
+  } else {
+    text.textContent = !prefix
+      ? msg
+      : isNonPdf
+        ? `Could not open PDF: ${msg} (The server may have returned an HTML page, login wall, or security check.)`
+        : `Could not open PDF: ${msg}`;
+  }
   el.appendChild(text);
 
   const list: ErrorAction[] =
@@ -619,7 +832,10 @@ function showError(msg: string, actions?: ErrorAction[], prefix = true) {
     (currentFileUrl && /^(?:https?|file):/i.test(currentFileUrl)
       ? [{
           label: 'Open original URL',
-          run: () => void chrome.runtime.sendMessage({ type: 'open-original-bypass', url: currentFileUrl }),
+          run: () =>
+            platform.kind === 'extension'
+              ? void platform.message({ type: 'open-original-bypass', url: currentFileUrl })
+              : void window.open(currentFileUrl!, '_blank', 'noopener'),
         }]
       : []);
   for (const a of list) {

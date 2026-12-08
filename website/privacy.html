@@ -57,6 +57,7 @@
         <a href="#stores">What it stores</a>
         <a href="#network">Network requests</a>
         <a href="#permissions">Permissions</a>
+        <a href="#webapp">The web app</a>
         <a href="#website">This website</a>
         <a href="#children">Children</a>
         <a href="#changes">Changes</a>
@@ -65,7 +66,7 @@
       <article class="prose">
         <h1>Privacy policy</h1>
         <p class="updated">Last updated: 8 December 2026</p>
-        <p>sobelpdf ("the extension") is a PDF reader and annotator for Google Chrome, developed by Umakanta Maharana and published by Stirixo. This policy explains what data the extension handles and how.</p>
+        <p>sobelpdf ("the extension") is a PDF reader and annotator for Google Chrome, developed by Umakanta Maharana and published by Stirixo. The same reader is also available as a web app at <a href="/app/">sobelpdf.stirixo.com/app</a>. This policy explains what data the extension and the web app handle and how.</p>
 
         <h2 id="summary">Summary</h2>
         <div class="callout"><p>sobelpdf processes your documents <b>only on your own device</b>. It does not collect, sell, share or transmit your personal data or the content of your documents. It has no analytics, no tracking and no accounts.</p></div>
@@ -84,6 +85,7 @@
           <li>your settings (the on/off switch, theme, shortcuts, read-aloud preferences, and so on), including whether this computer was fast enough for the AI voice</li>
           <li>your annotations (highlights, notes, drawings, text boxes, images you add as stamps), linked to an anonymous fingerprint of each document</li>
         </ul>
+        <p>The <b>recent files</b> list on the reader's home screen is kept in the browser's IndexedDB storage on your device: each document's name, its web address (for links), the page you reached, when you last opened it, and a small picture of its first page. For a file from your computer, it keeps the browser's permission to reopen that file, or, where the browser can't do that, a copy of files up to 60 MB, so it can reopen without asking you to find the file again. You can remove any entry, clear the list, or turn recent files off in Settings.</p>
         <p>If you turn on <b>sync</b> in the extension's settings, Chrome syncs your settings through your own Google account, using Chrome's built-in sync. The developer has no access to this data. You can delete everything at any time by removing the extension or using "Reset" in the reader's settings panel.</p>
         <p>Host names of sites that needed a browser check are kept only in Chrome's temporary session storage and are cleared when Chrome closes.</p>
 
@@ -106,11 +108,21 @@
           </tbody>
         </table>
 
+        <h2 id="webapp">The web app</h2>
+        <p>The web app at <a href="/app/">sobelpdf.stirixo.com/app</a> is the same reader running as a web page. Everything above about documents, annotations, recent files and the AI voice applies to it too, with these differences:</p>
+        <ul>
+          <li><b>Your files are not uploaded.</b> A PDF you open from your device is read by your browser and processed on your device. It is never sent to our server or anyone else. A PDF you open by link is downloaded by your browser directly from the website that hosts it.</li>
+          <li><b>Storage.</b> Settings, annotations and recent files are kept in your browser's IndexedDB storage for this site, on your device. Clearing this site's data in your browser removes them.</li>
+          <li><b>Offline use.</b> The app saves its own program files in your browser's cache (with a service worker) so it opens without a connection. This cache holds only the app, never your documents.</li>
+          <li><b>No analytics.</b> The web app loads no analytics, tag manager, advertising or third-party scripts. Its pages forbid scripts from anywhere but this site.</li>
+          <li><b>Hosting.</b> Loading the app's files from sobelpdf.stirixo.com is an ordinary web request, so our hosting provider may keep standard server logs (such as IP addresses), as described below.</li>
+        </ul>
+
         <h2 id="website">This website</h2>
-        <p>sobelpdf.stirixo.com uses Google Tag Manager for aggregate site visit analytics (the Chrome extension itself remains 100% offline with zero telemetry or trackers). Your light/dark theme choice is remembered in your browser's local storage and never leaves your device. The feedback form only opens your own email app; nothing is sent until you send the email yourself. Our hosting provider may keep standard server logs (such as IP addresses) for security, as all web hosts do.</p>
+        <p>The pages of sobelpdf.stirixo.com use Google Tag Manager for aggregate site visit analytics. The Chrome extension and the web app (under <code>/app/</code>) have no telemetry or trackers. Your light/dark theme choice is remembered in your browser's local storage and never leaves your device. The feedback form only opens your own email app; nothing is sent until you send the email yourself. Our hosting provider may keep standard server logs (such as IP addresses) for security, as all web hosts do.</p>
 
         <h2 id="children">Children</h2>
-        <p>The extension is not directed at children and collects no data from anyone.</p>
+        <p>The extension and the web app are not directed at children and collect no data from anyone.</p>
 
         <h2 id="changes">Changes</h2>
         <p>If this policy changes, the updated version will be published at this address with a new "Last updated" date.</p>
@@ -133,6 +145,7 @@
           <h4>Product</h4>
           <a href="/#features">Features</a>
           <a href="/#install">Install</a>
+          <a href="/app/">Web app</a>
           <a href="/changelog.html">What's new</a>
           <a href="/#faq">FAQ</a>
         </div>

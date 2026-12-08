@@ -2,9 +2,10 @@
 
 # sobelpdf — Keyboard-First PDF Reader & Annotator
 
-A fast, private PDF reader and annotator for Chrome (Manifest V3). Everything runs on
-your computer: rendering, annotations, dark mode and even the neural read-aloud voice.
-No page content is ever sent to a server.
+A fast, private PDF reader and annotator, as a Chrome extension (Manifest V3) and as an
+installable web app (`sobelpdf.stirixo.com/app/`, works offline) built from the same
+code. Everything runs on your device: rendering, annotations, dark mode and even the
+neural read-aloud voice. No page content is ever sent to a server.
 
 Built with TypeScript, Vite and `@crxjs/vite-plugin`, on top of
 [pdf.js](https://mozilla.github.io/pdf.js/) (rendering), [pdf-lib](https://pdf-lib.js.org/)
@@ -38,6 +39,15 @@ via `kokoro-js` (on-device text-to-speech).
   browser's built-in viewer, and tabs already open in sobelpdf move there at the same
   page (and come back when it's turned on), with no reload. Local files work
   once *Allow access to file URLs* is turned on for the extension.
+- **Home screen** when nothing is open: *Continue reading* at the page you left, recent
+  files with a preview of the first page, Open file (`Ctrl+O`), open a link, or drop a
+  file anywhere. Local files reopen in one click. Recents stay on the device and can be
+  turned off.
+- **Touch:** pinch to zoom the page, double-tap to zoom in and back to fit width, larger
+  buttons, and a toolbar and sidebar that fit a phone screen.
+- **Web app:** the same reader at `sobelpdf.stirixo.com/app/`. Install it to open PDFs
+  from the file manager; it works offline. Opening links needs the host to allow other
+  sites (CORS); the extension has no such limit.
 - **Three layouts:** continuous scroll, single page, and two-page spread (`l` cycles).
 - **Fit width, fit height, fit whole page, 100%**, plus zoom in/out. Zoom is animated on
   the GPU, so it stays smooth on low-end laptops. Ctrl + scroll and trackpad pinch zoom
@@ -210,6 +220,8 @@ After rebuilding, click **reload ↻** on the extension card.
 | Script | What it does |
 |---|---|
 | `npm run build` | `tsc --noEmit && vite build`: production build into `dist/` |
+| `npm run build:web` | Web app / PWA into `dist-web/` (serve it with COOP/COEP headers, see the site's `vercel.json`) |
+| `npm run site:app` | `build:web`, then copy it into the website repo's `app/` folder |
 | `npm run dev` | Rebuilds `dist/` on every change (then reload the extension) |
 | `npm run typecheck` | Type-check only |
 
@@ -254,7 +266,10 @@ choose. You can export and import them as JSON.
 - sobelpdf reads **only the PDF you open**, inside your browser. Page content is never
   uploaded anywhere.
 - Settings and annotations are kept in `chrome.storage`, on this device by default or
-  synced through your own Chrome account if you enable sync.
+  synced through your own Chrome account if you enable sync. The web app keeps them in
+  the browser's IndexedDB. Recent files (name, page, first-page preview) stay on the
+  device too, and can be turned off.
+- The web app loads no analytics; its service worker caches only the app itself.
 - The **only network request** sobelpdf makes on its own is a one-time download of the
   open-source Kokoro voice model (about 80–330 MB) from Hugging Face. It happens only
   after you press *Use Free TTS AI*, and the model is cached afterwards. It is a data
@@ -269,7 +284,10 @@ choose. You can export and import them as JSON.
 src/
   core/
     schema.ts        Single source of truth: settings model, defaults, command catalogue + default keys
-    settings.ts      Reactive settings (chrome.storage, deep-merge over defaults, migrations, subscribe)
+    settings.ts      Reactive settings (platform storage, deep-merge over defaults, migrations, subscribe)
+    recents.ts       Recent files + home-screen hand-over (IndexedDB)
+  platform/
+    index.ts         Extension vs web: storage, asset URLs, messaging
     commands.ts      Command registry: ids → handlers
     shortcuts.ts     Keyboard engine (chords, Vim sequences, alternatives, ⌘ mirroring)
   viewer/
@@ -284,6 +302,7 @@ src/
     readingText.ts   Prose detection + clean-reading rules (keeps a map back to page text)
     kokoroWorker.ts  Neural voice in a worker (GPU or CPU); kokoroClient.ts is its handle
   ui/
+    home.ts          Home screen: continue reading, recent files, open file / link, install
     dock.ts          The toolbar slot: main toolbar + sub-toolbars with the roll animation
     settingsView.ts  The settings UI (mounted in settingsDrawer.ts)
     toolbar.ts  annotationBar.ts  displayPanel.ts (night mode)  sidebarPanel.ts

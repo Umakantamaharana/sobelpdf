@@ -10,6 +10,10 @@
  *
  * Visibility is driven by `viewing.sidebar.visible` and the tab by
  * `viewing.sidebar.activeTab`, so keyboard, toolbar and Settings share state.
+ *
+ * On narrow screens (phones) the sidebar floats over the pages instead of
+ * pushing them aside (viewer.css), starts closed, and closes again once a page
+ * or heading is picked.
  */
 
 import { PDFViewer } from '../viewer/pdfViewer';
@@ -20,6 +24,9 @@ type Tab = 'thumbnails' | 'outline';
 
 /** Sidebar slide duration — keep in sync with .lumen-sidebar in viewer.css. */
 const SLIDE_MS = 320;
+
+/** Phone-sized window: the sidebar overlays the pages (keep in sync with viewer.css). */
+const NARROW = window.matchMedia('(max-width: 720px)');
 
 interface OutlineNode {
   title: string;
@@ -72,6 +79,18 @@ export class SidebarPanel {
     this.outlineEl.className = 'sb-outline';
     this.el.append(head, this.list, this.outlineEl);
     document.body.appendChild(this.el);
+
+    // Phones: an overlay covering the page shouldn't greet the reader, and it
+    // gets out of the way after a jump.
+    if (NARROW.matches && settings.get<boolean>('viewing.sidebar.visible')) {
+      void settings.set('viewing.sidebar.visible', false);
+    }
+    this.el.addEventListener('click', (e) => {
+      if (!NARROW.matches) return;
+      if ((e.target as HTMLElement).closest('.sb-item, .sb-link')) {
+        void settings.set('viewing.sidebar.visible', false);
+      }
+    });
 
     this.apply();
     settings.subscribe('viewing.sidebar', () => this.apply());

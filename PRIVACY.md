@@ -40,6 +40,18 @@ device:
 - your annotations (highlights, notes, drawings, text boxes, images you add as stamps),
   linked to an anonymous fingerprint of each document
 
+The **recent files** list on the reader's home screen is kept in the browser's
+IndexedDB storage on your device: each document's name, its web address (for links),
+the page you reached, when you last opened it, and a small picture of its first page.
+For a file from your computer it keeps the browser's permission to reopen that file,
+or, where that isn't possible, a copy of files up to 60 MB. You can remove entries,
+clear the list, or turn recent files off in Settings.
+
+The same reader is available as a web app at `sobelpdf.stirixo.com/app/`. It stores
+the same data in the browser's IndexedDB storage for that site, never uploads your
+files, and loads no analytics or third-party scripts. See the full policy on the
+website.
+
 If you turn on **sync** in the extension's settings, Chrome syncs your settings through
 your own Google account, using Chrome's built-in sync. The developer has no access to
 this data. You can delete everything at any time by removing the extension or using

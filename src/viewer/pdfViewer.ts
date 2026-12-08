@@ -16,6 +16,7 @@
  * viewport includes the page's own /Rotate (`viewportFor`, `pageRotation`).
  */
 
+import { platform } from '../platform';
 import * as pdfjsLib from 'pdfjs-dist';
 import { TextLayer } from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
@@ -189,13 +190,16 @@ export class PDFViewer {
     onOpen?: (fingerprint: string) => Promise<void> | void,
     onProgress?: (loaded: number, total: number) => void,
   ): Promise<void> {
-    // Resolve bundled pdf.js assets to absolute extension URLs. Relative paths
-    // would resolve against the viewer's subfolder (…/src/viewer/) and 404; the
-    // assets ship at the extension root under /pdfjs/ (see public/pdfjs).
-    const assetBase = chrome?.runtime?.getURL?.('pdfjs/') ?? 'pdfjs/';
+    // Resolve bundled pdf.js assets to absolute URLs. Relative paths would
+    // resolve against the extension viewer's subfolder (…/src/viewer/) and 404;
+    // the assets ship next to the app root under pdfjs/ (see public/pdfjs).
+    const assetBase = platform.assetUrl('pdfjs/');
     const task = pdfjsLib.getDocument({
       url,
-      withCredentials: /^https?:/i.test(url),
+      // Cookies let the extension (which has host access) open PDFs behind a
+      // sign-in. A web page can't: hosts that allow other sites (CORS
+      // `Access-Control-Allow-Origin: *`) refuse requests that carry cookies.
+      withCredentials: platform.kind === 'extension' && /^https?:/i.test(url),
       cMapUrl: `${assetBase}cmaps/`,
       cMapPacked: true,
       standardFontDataUrl: `${assetBase}standard_fonts/`,

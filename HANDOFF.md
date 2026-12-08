@@ -13,6 +13,9 @@ Last updated **8 December 2026** · version **1.0.2**.
 - All major features are implemented (see README → Features).
 - Prepared for its first Chrome Web Store submission: unused permissions removed,
   version 1.0.0, privacy policy in `PRIVACY.md`.
+- **Web app / PWA** (`npm run build:web` → `dist-web/`, deployed to
+  `sobelpdf.stirixo.com/app/`) built from the same code through the platform adapter.
+  Built and tested locally; **not deployed yet**.
 
 ## What was done in the 1.0 cycle
 
@@ -191,6 +194,63 @@ Last updated **8 December 2026** · version **1.0.2**.
 - **Search button** on the toolbar by default (`ui.toolbarItems.find`). Settings schema
   v3; migration `2 → 3` turns it on for existing users.
 
+**Multi-platform, phase 0 + 1: platform adapter, home screen, web app (unreleased)**
+
+Plan: one shared reader, thin shells (extension → web/PWA → Android via Capacitor →
+desktop via Electron). Decisions: web app at `/app/` on the existing site, zero
+telemetry, keep TypeScript + Vite + plain DOM + pdf.js; move saving from pdf-lib to
+pdf.js `saveDocument()` when real (editable) annotations are built.
+
+- **Platform adapter** `src/platform/index.ts`: storage (`chrome.storage` or IndexedDB
+  `sobelpdf`/`kv` + `BroadcastChannel`), asset URLs, messaging. `settings.ts`,
+  `annotations.ts`, `viewer.ts`, `pdfViewer.ts` no longer call `chrome.*` directly
+  (extension-only paths check `platform.kind`). Storage keys and formats unchanged.
+- **Home screen** (`ui/home.ts`), shown when no document is open, in the extension too:
+  Continue reading card, recent files grid with first-page thumbnails, Open file
+  (`Ctrl+O`), open a link, drop anywhere, one-time quiet "Install app" button (web).
+  Toolbar gets a **Home** button (`ui.toolbarItems.home`); setting
+  `general.recentFiles` turns the list off. Recents: IndexedDB `sobelpdf-recents`
+  (`core/recents.ts`), max 24, local files kept as a file handle where the browser
+  allows, else a copy up to 60 MB.
+- View state is saved 800 ms after the last change and flushed on `pagehide` /
+  `visibilitychange`. IndexedDB writes call `transaction.commit()`; without it the
+  flush was lost on reload (found by the web tests).
+- **Web build**: `vite.web.config.ts`, `web/` (index.html, pwa.ts, sw.template.js,
+  manifest with `file_handlers`, icons from `brand/build.mjs`). The service worker
+  precaches the shell (~2.5 MB: app, pdf.js worker, icons). The AI voice bundles and
+  WASM (~25 MB) are cached on first use. Pages: network first, cached shell offline.
+- **Hosting** (`sobelpdf-chrome-extension/vercel.json`): COOP/COEP (cross-origin
+  isolated), a strict CSP (`script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self'
+  https:`), immutable caching for `/app/assets/`, no-cache for the shell. Only `/app/`
+  gets these headers; the rest of the site keeps GTM.
+- **Faster AI voice on the web**: cross-origin isolation enables threads
+  (`numThreads` up to 8, cores − 1). Measured on the dev box: 2.22× real time with
+  one thread, 1.57× with four, 1.22× with eight.
+- **Links on the web** are fetched without cookies (`withCredentials` only in the
+  extension); with cookies, hosts that allow every site (`Access-Control-Allow-Origin: *`)
+  refused. Hosts without CORS show a plain message with "Open original" and "Open a
+  file".
+- **Touch / phones** (both builds): pinch zoom on the pages only (`touch-action: pan-x
+  pan-y`), double-tap zoom 2× / back to fit width, 42 px buttons on coarse pointers,
+  safe-area insets, the toolbar and every dock face fit the screen width and scroll
+  sideways, the sidebar overlays the pages on screens ≤ 720 px, starts closed and
+  closes after a jump. Gestures are off while an annotation tool is active.
+- Website: "Open the web app" in the hero, footer link on every page, FAQ entry,
+  changelog "Web app" section, privacy section "The web app" plus recent-files storage,
+  `/app/` in the sitemap.
+- Verified (Playwright, headless Chromium): home flow 9/9 in the extension and on the
+  web; PWA 7/7 (service worker, COI, manifest, installable, offline open and render);
+  phone emulation 11/11; links (CORS host opens, non-CORS host shows the message);
+  extension regression `feat`, `e2e`, `dl` all pass.
+
+**Deploying the web app**
+
+1. `npm run site:app` (builds and copies `dist-web/` into `sobelpdf-chrome-extension/app/`).
+2. Commit and push the website repo; Vercel deploys it. Check
+   `https://sobelpdf.stirixo.com/app/`: DevTools → Application shows the manifest and
+   service worker, and `crossOriginIsolated` is `true` in the console.
+3. `website/` in this repo mirrors the site pages but not `app/` (build output, ignored).
+
 ---
 
 ## Known issues / limitations
@@ -199,10 +259,9 @@ Last updated **8 December 2026** · version **1.0.2**.
    WebGPU fallback and backdrop-filter effects need a manual check in Chrome.
 2. **Voice worker is new.** If it fails to start, the reader falls back to the browser
    voice. Check the console for "Kokoro failed to load" and the reason.
-3. **CPU voice is single-threaded.** Multi-threaded WASM would need cross-origin
-   isolation (COOP/COEP in the manifest). That could affect loading cross-site PDFs, and
-   ORT's thread workers may clash with the CSP, so it needs testing before enabling.
-   Slow CPUs are now detected and fall back to the browser voice (`tts.cpuCheck`). The
+3. **CPU voice is single-threaded in the extension.** The web app is cross-origin
+   isolated and uses threads; extension pages can't be without side effects on
+   loading cross-site PDFs. Slow CPUs are now detected and fall back to the browser voice (`tts.cpuCheck`). The
    check's threshold (1.15) is untested on real slow hardware; the model can't be
    downloaded in the headless test browser.
 4. **Clean reading is rule-based.** Removing an equation can leave a sentence that reads
@@ -229,7 +288,9 @@ Last updated **8 December 2026** · version **1.0.2**.
 2. **Bookmarks** as a third sidebar tab.
 4. **Annotation list** in the sidebar (jump to any highlight or note, filter by colour).
 5. **Read-aloud progress bar** with click-to-seek.
-6. Multi-threaded WASM (see known issue 3).
+6. Multi-platform: Edge Add-ons listing (same package), Android (Capacitor; needs the
+   Android SDK + JDK 21 on the dev machine), desktop (Electron, CI builds for
+   Windows/macOS), then fill forms, real PDF annotations, signatures, page organising.
 
 ---
 
@@ -244,6 +305,9 @@ Change them only with a migration.
 | Settings shape | `core/schema.ts` (`SCHEMA_VERSION = 3`) | Additive fields back-fill automatically. Renames, removals and type changes need `migrations[n]` + a `SCHEMA_VERSION` bump. |
 | Annotation key `sobelpdf.annotations.<fingerprint>` → `{ version, annots }` | `viewer/annotations.ts` (`ANNOT_FORMAT_VERSION = 1`) | Bump the version and migrate in `load()` for any shape change. |
 | View-state key `sobelpdf.view.<fingerprint>` → `{ page, fit, scale }` | `viewer/viewer.ts` | Additive only. |
+| Web storage: IndexedDB `sobelpdf` (store `kv`, same keys as above) | `platform/index.ts` | Don't rename the database or store. |
+| Recents: IndexedDB `sobelpdf-recents` (`items` keyed by `fp`, `files`) | `core/recents.ts` | Additive fields only; schema changes need an IndexedDB version upgrade. |
+| Web app URL `/app/` and manifest `id` | `web/public/manifest.webmanifest` | Installed apps are identified by `id`; changing it makes a new app. |
 | `ui.toolbarPosition` values (`bottom`, `left`) and `ui.toolbarItems` keys | `schema.ts` | Add new items/positions; don't rename existing ones. |
 | Command ids | `COMMANDS` in `schema.ts` | Persisted in custom keymaps: never rename or reuse, only append. |
 | Manifest `commands` names | `manifest.json` | Chrome stores the user's custom shortcuts by these names. |
@@ -369,7 +433,7 @@ package** → **Submit for review**. Users update automatically.
   merged into `main`.
 - Commits are authored by **Umakanta Maharana** (`umakantamaharana70@gmail.com`), with no
   AI attribution trailers.
-- `node_modules/` and `dist/` are git-ignored. `public/pdfjs/` **is** committed, so the
+- `node_modules/`, `dist/` and `dist-web/` are git-ignored. `public/pdfjs/` **is** committed, so the
   repo builds self-contained.
 - Remote: `https://github.com/Umakantamaharana/pdf-reader.git` (private). Pushing over
   HTTPS needs a GitHub personal access token, or use SSH.

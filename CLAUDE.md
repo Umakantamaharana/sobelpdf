@@ -6,8 +6,9 @@ it before making changes. For status and the release checklist see
 
 ## What this is
 
-**sobelpdf** is a Manifest V3 Chrome extension: a keyboard-first PDF reader and
-annotator.
+**sobelpdf** is a keyboard-first PDF reader and annotator, shipped as a Manifest V3
+Chrome extension and as a web app / PWA (`sobelpdf.stirixo.com/app/`) built from the
+same code.
 
 - **Stack:** TypeScript + Vite + `@crxjs/vite-plugin`. No framework; plain DOM and
   classes.
@@ -19,9 +20,14 @@ annotator.
 ```bash
 npm install --onnxruntime-node-install-cuda=skip   # skip the optional CUDA download
 npm run build       # tsc --noEmit THEN vite build → dist/   (run this to verify a change)
+npm run build:web   # tsc --noEmit THEN the web app → dist-web/ (vite.web.config.ts)
+npm run site:app    # build:web, then copy dist-web/ into the website repo's app/
 npm run typecheck   # tsc --noEmit only
 npm run dev         # vite build --watch
 ```
+
+Shared code must build for both targets: run `npm run build` **and**
+`npm run build:web` after a change.
 
 There is **no test suite** and **no browser/E2E harness**. Correctness is verified by
 `tsc`, a clean `vite build`, small `tsx` scripts for pure logic (e.g. `readingText.ts`),
@@ -44,7 +50,9 @@ check behaviour, load `dist/` unpacked in `chrome://extensions`.
   `/src/viewer/`, so relative paths 404.
 - **No blob: workers.** Workers must be bundled files
   (`new Worker(new URL('./x.ts', import.meta.url), { type: 'module' })`). ORT runs
-  single-threaded (`numThreads = 1`) because the pages are not cross-origin isolated.
+  single-threaded in the extension (its pages are not cross-origin isolated) and with
+  up to 8 threads in the web app, which is (COOP/COEP headers in the site's
+  `vercel.json`).
 - Anything in `public/` is copied to the extension root. If a page fetches it, it must
   also be listed under `web_accessible_resources`.
 - **Permissions are minimal on purpose** (the store rejects unused ones). Don't add a
@@ -55,6 +63,25 @@ check behaviour, load `dist/` unpacked in `chrome://extensions`.
   through a migration. See "Stable after publishing" in HANDOFF.md.
 
 ## Core architecture & data flow
+
+- **Platform adapter (`src/platform/index.ts`).** The only place that knows whether
+  it runs as the extension or the web app. Shared code uses `platform.local` /
+  `platform.sync` (key-value storage: `chrome.storage` in the extension, IndexedDB +
+  `BroadcastChannel` on the web), `platform.assetUrl()` and `platform.message()`.
+  **Never call `chrome.*` from shared code**; put extension-only behaviour behind
+  `platform.kind === 'extension'`.
+  - IndexedDB writes call `transaction.commit()`: writes made from `pagehide` are
+    otherwise dropped when the tab closes or reloads.
+- **Home screen & recents** (`ui/home.ts`, `core/recents.ts`). With no document the
+  reader shows the home screen (Continue reading, recent files, open file / link).
+  Recents live in IndexedDB `sobelpdf-recents`, with a file handle or a copy (≤60 MB)
+  for local files. Every document opens as its own page load (`?file=`, `?local=<id>`
+  for a just-picked file handed over through IndexedDB, `?recent=<fp>`), so Back
+  returns to the home screen.
+- **Web app shell** (`web/`): `index.html` (same markup as `viewer.html`), `pwa.ts`
+  (service worker registration), `sw.template.js` (filled in at build time with the
+  precache list), `public/manifest.webmanifest` (with `file_handlers`) and icons made
+  by `brand/build.mjs`. pdf.js assets are copied from `public/pdfjs`.
 
 - **`core/schema.ts` is the single source of truth.** It defines `AppSettings`,
   `DEFAULT_SETTINGS` and `COMMANDS` (the command catalogue with default keys).

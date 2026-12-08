@@ -31,6 +31,7 @@ export const FONT_STACKS: Record<FontFamily, string> = {
 };
 import { PDFViewer } from './pdfViewer';
 import { settings } from '../core/settings';
+import { platform } from '../platform';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -136,7 +137,7 @@ export class AnnotationManager {
   /** Load persisted annotations for the current document and paint them. */
   async load(): Promise<void> {
     const key = this.storageKey();
-    const data = await new Promise<any>((res) => chrome.storage.local.get(key, (r) => res(r?.[key])));
+    const data = await platform.local.get<any>(key);
     // Stored as { version, annots } so the format can evolve with a migration.
     this.annots = Array.isArray(data?.annots) ? data.annots : [];
     this.idSeq = this.annots.reduce((max, a) => Math.max(max, Number(a.id.split('-')[1]) || 0), 0);
@@ -1320,7 +1321,7 @@ export class AnnotationManager {
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       if (settings.get<boolean>('annotation.autosave')) {
-        chrome.storage.local.set({ [this.storageKey()]: { version: ANNOT_FORMAT_VERSION, annots: this.annots } });
+        void platform.local.set({ [this.storageKey()]: { version: ANNOT_FORMAT_VERSION, annots: this.annots } });
       }
     }, 400);
   }

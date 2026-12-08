@@ -2,11 +2,12 @@
  * settings.ts — Centralized, reactive settings engine.
  *
  * Responsibilities:
- *  - Load/persist AppSettings to chrome.storage (local by default; sync optional).
+ *  - Load/persist AppSettings via platform storage (chrome.storage in the
+ *    extension, IndexedDB in the web app; local by default, sync optional).
  *  - Deep-merge stored data over DEFAULT_SETTINGS so new fields back-fill on upgrade.
  *  - Run schema migrations when SCHEMA_VERSION bumps.
  *  - Notify subscribers (toolbar, viewer, popup, service worker) on any change,
- *    including cross-context changes via chrome.storage.onChanged.
+ *    including cross-context changes (other tabs / the service worker).
  *  - Provide typed dot-path get/set, reset, and JSON import/export.
  *
  * Usage:
@@ -17,6 +18,7 @@
  */
 
 import { AppSettings, DEFAULT_SETTINGS, SCHEMA_VERSION } from './schema';
+import { platform, KeyValueStore } from '../platform';
 
 type Listener = (value: unknown, path: string, all: AppSettings) => void;
 type Migration = (prev: any) => any;
@@ -77,30 +79,33 @@ export class SettingsManager {
   private state: AppSettings = clone(DEFAULT_SETTINGS);
   private listeners = new Map<string, Set<Listener>>();
   private ready = false;
-  private storageArea: chrome.storage.StorageArea = chrome.storage.local;
+  private storageArea: KeyValueStore = platform.local;
+  private initing: Promise<AppSettings> | null = null;
 
   /** Load from storage, migrate, merge defaults, and wire cross-context sync. */
-  async init(): Promise<AppSettings> {
-    const raw = await this.readRaw(chrome.storage.local, STORAGE_KEY);
-    let loaded: any = raw;
+  init(): Promise<AppSettings> {
+    return (this.initing ??= this.doInit());
+  }
+
+  private async doInit(): Promise<AppSettings> {
+    let loaded: any = await platform.local.get(STORAGE_KEY);
 
     // If the user switched to sync storage, honor it after the first read.
-    if (loaded?.meta?.storageMode === 'sync' && chrome.storage.sync) {
-      this.storageArea = chrome.storage.sync;
-      loaded = (await this.readRaw(chrome.storage.sync, STORAGE_KEY)) ?? loaded;
+    if (loaded?.meta?.storageMode === 'sync' && platform.sync) {
+      this.storageArea = platform.sync;
+      loaded = (await platform.sync.get(STORAGE_KEY)) ?? loaded;
     }
 
     this.state = this.normalize(loaded);
     await this.persist(); // write back the merged/migrated shape
     this.ready = true;
 
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== this.areaName()) return;
-      const change = changes[STORAGE_KEY];
-      if (!change?.newValue) return;
-      const next = this.normalize(change.newValue);
-      this.diffAndState(next);
-    });
+    const onChange = (store: KeyValueStore) => (key: string, value: unknown) => {
+      if (key !== STORAGE_KEY || !value || store !== this.storageArea) return;
+      this.diffAndState(this.normalize(value));
+    };
+    platform.local.onChanged(onChange(platform.local));
+    platform.sync?.onChanged(onChange(platform.sync));
 
     return this.state;
   }
@@ -119,16 +124,8 @@ export class SettingsManager {
     return merged;
   }
 
-  private areaName(): 'local' | 'sync' {
-    return this.state.meta.storageMode;
-  }
-
-  private readRaw(area: chrome.storage.StorageArea, key: string): Promise<any> {
-    return new Promise((resolve) => area.get(key, (r) => resolve(r?.[key])));
-  }
-
   private persist(): Promise<void> {
-    return new Promise((resolve) => this.storageArea.set({ [STORAGE_KEY]: this.state }, () => resolve()));
+    return this.storageArea.set({ [STORAGE_KEY]: this.state });
   }
 
   // ---- Public API -------------------------------------------------------
@@ -174,7 +171,7 @@ export class SettingsManager {
   /** Move persistence between local and sync storage, copying current state. */
   async setStorageMode(mode: 'local' | 'sync'): Promise<void> {
     this.state.meta.storageMode = mode;
-    this.storageArea = mode === 'sync' && chrome.storage.sync ? chrome.storage.sync : chrome.storage.local;
+    this.storageArea = mode === 'sync' && platform.sync ? platform.sync : platform.local;
     await this.persist();
   }
 

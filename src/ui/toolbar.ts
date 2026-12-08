@@ -37,6 +37,7 @@ interface Group {
 }
 
 const GROUPS: Group[] = [
+  { key: 'home', label: 'Home', buttons: [{ cmd: 'app.home', ico: 'home', title: 'Home: recent files' }] },
   { key: 'sidebar', label: 'Sidebar', buttons: [{ cmd: 'view.toggleSidebar', ico: 'panel-left', title: 'Sidebar (s)' }] },
   {
     key: null,

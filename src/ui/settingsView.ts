@@ -12,6 +12,7 @@
 
 import { settings } from '../core/settings';
 import { COMMANDS } from '../core/schema';
+import { platform } from '../platform';
 import { ShortcutManager, eventToChord } from '../core/shortcuts';
 
 type Control =
@@ -33,6 +34,7 @@ const SECTIONS: Section[] = [
       { kind: 'toggle', path: 'general.rememberLastPage', label: 'Remember last page' },
       { kind: 'toggle', path: 'general.restoreZoom', label: 'Restore zoom level' },
       { kind: 'toggle', path: 'general.confirmOnExport', label: 'Confirm before exporting' },
+      { kind: 'toggle', path: 'general.recentFiles', label: 'Show recent files on the home screen (this device only)' },
       { kind: 'select', path: 'meta.storageMode', label: 'Settings storage', options: [
         { value: 'local', label: 'Local (this device)' },
         { value: 'sync', label: 'Synced (Chrome account)' },
@@ -124,6 +126,7 @@ const SECTIONS: Section[] = [
         { value: 'bottom', label: 'Bottom' },
         { value: 'left', label: 'Left' },
       ] },
+      { kind: 'toggle', path: 'ui.toolbarItems.home', label: 'Toolbar: home' },
       { kind: 'toggle', path: 'ui.toolbarItems.sidebar', label: 'Toolbar: sidebar' },
       { kind: 'toggle', path: 'ui.toolbarItems.zoom', label: 'Toolbar: zoom' },
       { kind: 'toggle', path: 'ui.toolbarItems.fit', label: 'Toolbar: fit width / page' },
@@ -208,7 +211,11 @@ function renderSection(section: Section): HTMLElement {
   el.innerHTML = `<h2>${section.title}</h2>`;
   const grid = document.createElement('div');
   grid.className = 'panel-grid';
-  for (const c of section.controls) grid.appendChild(renderControl(c));
+  for (const c of section.controls) {
+    // Browser-account sync exists only in the extension.
+    if (c.path === 'meta.storageMode' && !platform.sync) continue;
+    grid.appendChild(renderControl(c));
+  }
   el.appendChild(grid);
   return el;
 }

@@ -327,7 +327,7 @@ export class TtsController {
 
   // ---- CPU speed check ----------------------------------------------------
   //
-  // On a slow CPU (single-threaded WASM; the page isn't cross-origin isolated)
+  // On a slow CPU (single-threaded WASM in the extension; the web app uses threads)
   // the neural voice can take longer to make a sentence than to say it, so
   // reading stalls between sentences. Measure the real-time factor (synthesis
   // time / audio length) on the first clips: if it can't keep up, turn the AI

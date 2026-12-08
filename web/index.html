@@ -1,0 +1,35 @@
+<!doctype html>
+<!--
+  index.html — Entry page of the sobelpdf web app / PWA (built by
+  vite.web.config.ts into dist-web/). Same markup as src/viewer/viewer.html,
+  plus the web manifest, icons and service worker registration (web/pwa.ts).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>sobelpdf</title>
+    <meta name="description" content="A fast, private PDF reader and annotator. Night mode, read aloud, highlights and notes. Your files never leave your device." />
+    <meta name="theme-color" content="#1a1c22" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  </head>
+  <body>
+    <main id="app">
+      <div id="scroll" class="pdf-scroll" tabindex="0"></div>
+
+      <div id="loading" class="load-overlay" hidden>
+        <div class="load-progress is-indeterminate" aria-hidden="true">
+          <div class="load-progress-fill"></div>
+        </div>
+        <div class="load-pill glass" role="status" aria-live="polite">Loading PDF…</div>
+      </div>
+
+      <div id="error" class="error-banner" hidden></div>
+    </main>
+    <script type="module" src="../src/viewer/viewer.ts"></script>
+    <script type="module" src="./pwa.ts"></script>
+  </body>
+</html>

@@ -45,7 +45,10 @@ async function configureOrt(): Promise<void> {
   const tf: any = await import('@huggingface/transformers');
   const wasm = tf?.env?.backends?.onnx?.wasm;
   if (wasm) {
-    wasm.numThreads = 1; // no SharedArrayBuffer (page isn't cross-origin isolated)
+    // Threads need SharedArrayBuffer, i.e. a cross-origin-isolated page: the
+    // web app is (COOP/COEP headers), extension pages are not. A few threads
+    // make the CPU voice several times faster; leave cores for the page.
+    wasm.numThreads = ctx.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)) : 1;
     wasm.proxy = false; // we already are the worker
     // transformers.js points ORT at a CDN; serve the bundled WASM instead (MV3 CSP).
     wasm.wasmPaths = { wasm: new URL(ortWasmUrl, ctx.location.href).href };

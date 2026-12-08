@@ -3,7 +3,12 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ESNext", "DOM", "DOM.Iterable", "WebWorker"],
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable",
+      "WebWorker"
+    ],
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -11,7 +16,16 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "types": ["chrome", "vite/client"]
+    "types": [
+      "chrome",
+      "vite/client"
+    ]
   },
-  "include": ["src", "manifest.json", "vite.config.ts"]
+  "include": [
+    "src",
+    "web",
+    "manifest.json",
+    "vite.config.ts",
+    "vite.web.config.ts"
+  ]
 }

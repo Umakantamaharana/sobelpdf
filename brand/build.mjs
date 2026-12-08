@@ -10,6 +10,7 @@
  *   brand/wordmark.svg/.png, brand/wordmark-dark.png
  *   store/promo-440x280.png, store/marquee-1400x560.png
  *   website/assets/og.png (1200×630 link preview), website/favicon.png, website/assets/mark.svg
+ *   web/public/icons/*  (web app / PWA: 192, 512, maskable 512, apple-touch 180, favicon)
  */
 import sharp from 'sharp';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -88,3 +89,12 @@ await png(mark, 180, 180, 'website/assets/apple-touch-icon.png');
 await png(small, 32, 32, 'website/favicon.png');
 writeFileSync(join(root, 'website/assets/mark.svg'), mark);
 writeFileSync(join(root, 'website/assets/mark-small.svg'), small);
+
+// Web app (PWA). "Maskable" icons are cropped to a circle or squircle by the OS,
+// so the mark sits inside the central 80% safe zone on the brand colour.
+const maskable = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><rect width="160" height="160" fill="#1a1c22"/>${placed(16, 16, 128, 'k')}</svg>`;
+await png(mark, 192, 192, 'web/public/icons/icon-192.png');
+await png(mark, 512, 512, 'web/public/icons/icon-512.png');
+await png(maskable, 512, 512, 'web/public/icons/icon-maskable-512.png');
+await png(mark, 180, 180, 'web/public/icons/apple-touch-icon.png');
+await png(small, 32, 32, 'web/public/icons/favicon-32.png');

@@ -19,6 +19,8 @@ export type ToolbarPosition = 'bottom' | 'left';
 
 /** Optional toolbar items the user can show/hide (page navigation + ⋯ always show). */
 export interface ToolbarItems {
+  /** Home screen (recent files). */
+  home: boolean;
   sidebar: boolean;
   zoom: boolean;
   fit: boolean;
@@ -73,6 +75,8 @@ export interface AppSettings {
     rememberLastPage: boolean;
     restoreZoom: boolean;
     confirmOnExport: boolean;
+    /** Remember recently opened documents on the home screen (this device only). */
+    recentFiles: boolean;
   };
 
   viewing: {
@@ -290,11 +294,13 @@ export const COMMANDS: Command[] = [
   { id: 'file.copyUrl', title: 'Copy PDF Link / Path', category: 'General', defaultKeys: 'ctrl+shift+c' },
   { id: 'file.download', title: 'Download PDF…', category: 'General', defaultKeys: '' },
   { id: 'file.downloadOriginal', title: 'Download Original PDF (without annotations)', category: 'General', defaultKeys: '' },
+  { id: 'app.home', title: 'Home (Recent Files)', category: 'General', defaultKeys: '' },
+  { id: 'app.openFile', title: 'Open File…', category: 'General', defaultKeys: 'ctrl+o' },
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   meta: { schemaVersion: SCHEMA_VERSION, storageMode: 'local' },
-  general: { enabled: true, rememberLastPage: true, restoreZoom: true, confirmOnExport: true },
+  general: { enabled: true, rememberLastPage: true, restoreZoom: true, confirmOnExport: true, recentFiles: true },
   viewing: {
     layoutMode: 'continuous',
     fitMode: 'width',
@@ -347,7 +353,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     toolbarVisible: true,
     toolbarPosition: 'bottom',
     toolbarItems: {
-      sidebar: true, zoom: true, fit: true, layout: false, rotate: false, annotate: true,
+      home: true, sidebar: true, zoom: true, fit: true, layout: false, rotate: false, annotate: true,
       night: true, read: true, find: true, save: true, print: true, copyUrl: true, fullscreen: true, palette: false, settings: true,
     },
     density: 'comfortable',
