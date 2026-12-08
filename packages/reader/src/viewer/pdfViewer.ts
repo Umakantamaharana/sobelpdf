@@ -203,6 +203,11 @@ export class PDFViewer {
       cMapUrl: `${assetBase}cmaps/`,
       cMapPacked: true,
       standardFontDataUrl: `${assetBase}standard_fonts/`,
+      // WASM image decoders (JBIG2, JPEG 2000) and colour profiles; without
+      // them pdf.js leaves those images blank. scripts/sync-pdfjs-assets.mjs
+      // copies both from pdfjs-dist on every build.
+      wasmUrl: `${assetBase}wasm/`,
+      iccUrl: `${assetBase}iccs/`,
       useSystemFonts: true,
       // Errors only: pdf.js otherwise logs harmless notices (e.g. "Unable to
       // determine content-length…" for servers without that header) that land
@@ -650,6 +655,7 @@ export class PDFViewer {
     const sx = box.w / viewport.width;
     const sy = box.h / viewport.height;
     const task = page.render({
+      canvas,
       canvasContext: ctx,
       viewport,
       transform: sx !== 1 || sy !== 1 ? [sx, 0, 0, sy, 0, 0] : undefined,

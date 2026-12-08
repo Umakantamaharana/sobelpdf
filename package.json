@@ -10,9 +10,10 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && npm run build -w @sobelpdf/extension",
-    "build:web": "tsc --noEmit && npm run build -w @sobelpdf/web",
-    "build:all": "tsc --noEmit && npm run build -w @sobelpdf/extension && npm run build -w @sobelpdf/web",
+    "pdfjs:assets": "node scripts/sync-pdfjs-assets.mjs",
+    "build": "npm run pdfjs:assets && tsc --noEmit && npm run build -w @sobelpdf/extension",
+    "build:web": "npm run pdfjs:assets && tsc --noEmit && npm run build -w @sobelpdf/web",
+    "build:all": "npm run pdfjs:assets && tsc --noEmit && npm run build -w @sobelpdf/extension && npm run build -w @sobelpdf/web",
     "dev": "npm run dev -w @sobelpdf/extension",
     "android:sync": "npm run build:web && npm run sync -w @sobelpdf/android",
     "android:apk": "npm run build:web && npm run apk -w @sobelpdf/android",

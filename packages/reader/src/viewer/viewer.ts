@@ -370,7 +370,7 @@ async function makeThumb(pdf: PDFViewer): Promise<string | undefined> {
     const c = document.createElement('canvas');
     c.width = Math.round(vp.width);
     c.height = Math.round(vp.height);
-    await page.render({ canvasContext: c.getContext('2d', { alpha: false })!, viewport: vp }).promise;
+    await page.render({ canvas: c, canvasContext: c.getContext('2d', { alpha: false })!, viewport: vp }).promise;
     const out = c.toDataURL('image/jpeg', 0.72);
     c.width = 0;
     return out;

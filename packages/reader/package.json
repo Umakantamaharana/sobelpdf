@@ -12,6 +12,6 @@
     "kokoro-js": "^1.2.0",
     "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^4.7.76"
+    "pdfjs-dist": "^6.5.438"
   }
 }

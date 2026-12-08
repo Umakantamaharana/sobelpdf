@@ -188,6 +188,7 @@ export async function printDocument(
       const sx = slot.width / vpPrint.width;
       const sy = slot.height / vpPrint.height;
       const task = page.render({
+        canvas: slot,
         canvasContext: ctx,
         viewport: vpPrint,
         intent: 'print',

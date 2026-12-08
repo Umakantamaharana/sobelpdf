@@ -204,6 +204,7 @@ export class SidebarPanel {
         return;
       }
       await page.render({
+        canvas,
         canvasContext: ctx,
         viewport: vp,
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
