@@ -456,9 +456,14 @@ package** → **Submit for review**. Users update automatically.
   (and a `SEND` with `--eu android.intent.extra.STREAM`), screenshots with `adb exec-out screencap -p`.
 - Verified on the emulator: home screen, Open with, Share, file name from the content URI
   (`SobelNative.displayName`), reading, page buttons, sidebar overlay, Back (sidebar → home → background).
-- Known: a `content://` grant ends when the app's task ends, so "Continue reading" for a file
-  opened this way fails after the app is closed. Fix next: copy the PDF into recents (<= 60 MB) like
-  local files on the web.
+- A PDF handed over by another app is copied into recent files (<= 60 MB, `recordRecent`), the page
+  is re-addressed as `?recent=<fp>`, and `localStorage['sobelpdf.handedOver']` maps the content URL to
+  that copy: when Android re-sends an expired intent after a restart, `native.ts` asks
+  `SobelNative.canRead()` and opens the copy instead. The launch intent is handled once per process
+  (`sessionStorage`), otherwise Back to the home screen reopened the document.
+- Emulator screenshots with `-gpu guest` can show stale or blended frames: check state through the
+  WebView's DevTools socket instead (`adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`,
+  raw CDP `Runtime.evaluate`; Playwright's connectOverCDP does not work with WebView).
 - Not done yet: app icon/splash from `brand/`, release signing + AAB, Play listing,
   touch text selection / annotation UX on a real device, COOP/COEP threads (not available
   in the WebView; the AI voice runs single-threaded there).

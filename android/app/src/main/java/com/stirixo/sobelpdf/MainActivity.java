@@ -32,6 +32,15 @@ public class MainActivity extends BridgeActivity {
       } catch (Exception ignored) {}
       return "";
     }
+
+    @JavascriptInterface
+    public boolean canRead(String uri) {
+      try (java.io.InputStream in = getContentResolver().openInputStream(Uri.parse(uri))) {
+        return in != null;
+      } catch (Exception e) {
+        return false;
+      }
+    }
   }
 
   @Override

@@ -319,7 +319,15 @@ async function recordRecent(
 ): Promise<void> {
   if (settings.get<boolean>('general.recentFiles') === false) return;
   const fp = pdf.fingerprint();
-  const remote = /^(?:https?|file):/i.test(url);
+  // Android app: a PDF handed over by another app (content:// served through
+  // Capacitor's local route) is readable only while this app is alive, so keep
+  // a copy like a locally picked file, and reload this page from that copy.
+  const handedOver = url.includes('/_capacitor_content_/');
+  if (handedOver && !local?.file) {
+    const data = await pdf.getDocument()?.getData().catch(() => null);
+    if (data) local = { file: new File([data as BlobPart], name || 'document.pdf', { type: 'application/pdf' }) };
+  }
+  const remote = !handedOver && /^(?:https?|file):/i.test(url);
   const prev = await getRecent(fp);
   await putRecent(
     {
@@ -334,6 +342,17 @@ async function recordRecent(
     },
     remote ? null : (local?.handle ?? local?.file ?? null),
   );
+  if (handedOver && local?.file && local.file.size <= 60 * 1024 * 1024) {
+    history.replaceState(null, '', readerUrl({ recent: fp }));
+    // web/native.ts reopens this copy when Android re-sends an expired intent.
+    try {
+      const map = JSON.parse(localStorage.getItem('sobelpdf.handedOver') || '{}');
+      map[url] = fp;
+      localStorage.setItem('sobelpdf.handedOver', JSON.stringify(map));
+    } catch {
+      /* storage blocked: the copy still shows in recent files */
+    }
+  }
   if (prev?.thumb) return;
   await pdf.whenIdle();
   const thumb = await makeThumb(pdf);
