@@ -24,6 +24,7 @@ packages/reader/   the product, shared by every shell
 apps/extension/    MV3 extension: manifest.json, service worker, popup, viewer.html, icons, store tiles
 apps/web/          web app / PWA: index.html, pwa.ts, native.ts (Android glue), sw.template.js, manifest
 apps/android/      Capacitor project (android/ Gradle project) wrapping apps/web/dist
+apps/desktop/      Electron app (Windows/macOS/Linux) wrapping apps/web/dist; electron-builder.yml
 brand/             logo sources + build.mjs (generates every icon)
 sobelpdf-chrome-extension/   the website (separate git repo, ignored here)
 ```
@@ -46,6 +47,10 @@ npm run build:all   # both
 npm run site:app    # build:web, then copy apps/web/dist into the website repo's app/
 npm run android:apk # build:web, cap sync, Gradle debug APK (needs `source ~/Android/env.sh`
                     # and Node >= 24 for the Capacitor CLI)
+npm run desktop:start # build:web, then run the desktop app from source
+npm run desktop:dist  # build:web, then Linux AppImage/deb/rpm → apps/desktop/release
+                    # (rpm needs `source ~/.local/opt/rpm/env.sh`; Windows/macOS: the
+                    # "Desktop app" GitHub Actions workflow)
 npm run typecheck   # tsc --noEmit only (one tsconfig at the root covers every package)
 npm run dev         # extension, vite build --watch
 ```
@@ -119,6 +124,14 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
   dialog. Handed-over PDFs are copied into recents (the content grant expires when the
   app closes). The Android WebView has no Web Speech API: `tts.ts` installs an inert
   stand-in. Launcher icons, splash and Play artwork come from `brand/build.mjs`.
+
+- **Desktop app** (`apps/desktop/`): Electron. `src/main.ts` serves the web build through
+  a private `app://sobelpdf/` scheme (a real origin, COOP/COEP headers so the AI voice
+  gets threads, the same CSP as the site) and opens PDFs from the OS (command line,
+  `file://` args, macOS `open-file`, second instance) as
+  `?file=app://sobelpdf/__file/<path>`, which serves only existing `*.pdf` files. One
+  instance; web links open in the system browser. Window content is unchanged web code
+  (`platform.kind` is `web`); `src/preload.ts` only exposes `window.sobelDesktop`.
 
 - **`core/schema.ts` is the single source of truth.** It defines `AppSettings`,
   `DEFAULT_SETTINGS` and `COMMANDS` (the command catalogue with default keys).

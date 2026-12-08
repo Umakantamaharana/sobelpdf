@@ -13,6 +13,7 @@
  *   apps/web/public/icons/*  (web app / PWA: 192, 512, maskable 512, apple-touch 180, favicon)
  *   apps/android/android/app/src/main/res: launcher icons (mipmap-…) and splash.png files
  *   apps/android/store/  (Play listing: 512 icon, 1024×500 feature graphic)
+ *   apps/desktop/build/  (desktop app: icon.png 1024, icons/NxN.png for Linux)
  */
 import sharp from 'sharp';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -134,3 +135,8 @@ for (const [dir, [w, h]] of Object.entries(SPLASH)) await png(splash(w, h), w, h
 await png(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">${tileBg.replace(/^<svg[^>]*>|<\/svg>$/g, '')}${centred(0.78)}</svg>`, 512, 512, 'apps/android/store/icon-512.png');
 // Play feature graphic 1024×500.
 await png(promo(1024, 500), 1024, 500, 'apps/android/store/feature-1024x500.png');
+
+// Desktop app (apps/desktop, electron-builder): one 1024 px icon (Windows .ico
+// and macOS .icns are made from it) plus the Linux icon set.
+await png(mark, 1024, 1024, 'apps/desktop/build/icon.png');
+for (const s of [16, 32, 48, 64, 128, 256, 512]) await png(s <= 32 ? small : mark, s, s, `apps/desktop/build/icons/${s}x${s}.png`);

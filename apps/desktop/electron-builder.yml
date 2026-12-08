@@ -1,0 +1,62 @@
+# Packaging for the sobelpdf desktop app. Outputs go to apps/desktop/release/.
+# Linux packages are built locally (npm run desktop:dist); Windows and macOS in
+# GitHub Actions (.github/workflows/desktop.yml). Unsigned until certificates exist.
+appId: com.stirixo.sobelpdf
+# Linux package / binary name (the workspace name @sobelpdf/desktop is not valid there).
+extraMetadata:
+  name: sobelpdf
+productName: sobelpdf
+copyright: Copyright © 2026 Umakanta Maharana
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist-electron/**
+  - package.json
+  - from: ../web/dist
+    to: web
+  - from: build
+    to: build
+    filter: [icon.png]
+asar: true
+fileAssociations:
+  - ext: pdf
+    name: PDF document
+    description: PDF document
+    mimeType: application/pdf
+    role: Viewer
+linux:
+  target: [AppImage, deb, rpm]
+  category: Office
+  icon: build/icons
+  executableName: sobelpdf
+  synopsis: Read, annotate and listen to PDFs
+  description: A fast, private PDF reader. Annotate, search and read aloud. Your files never leave your computer.
+  maintainer: Umakanta Maharana <umakantamaharana70@gmail.com>
+  vendor: Stirixo
+  desktop:
+    entry:
+      StartupWMClass: sobelpdf
+deb:
+  packageCategory: text
+rpm:
+  packageCategory: Applications/Office
+appImage:
+  artifactName: sobelpdf-${version}-${arch}.AppImage
+win:
+  target: [nsis]
+  icon: build/icon.png
+  artifactName: sobelpdf-setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  category: public.app-category.productivity
+  icon: build/icon.png
+  identity: null
+  artifactName: sobelpdf-${version}-${arch}.${ext}

@@ -85,8 +85,11 @@ Also available as a Chrome extension and a web app at sobelpdf.stirixo.com.
 1. `npm run android:aab` → `apps/android/android/app/build/outputs/bundle/release/app-release.aab`
    (signed with the upload key in `~/Android/keys/`, see HANDOFF.md).
 2. Play Console → Test and release → Testing → **Internal testing** → Create release →
-   upload the AAB. Accept **Play App Signing** (Google keeps the app signing key; ours
-   is only the upload key).
+   upload the AAB. **Play App Signing: choose "Use a different key" / upload your own app
+   signing key** (export `~/Android/keys/sobelpdf-upload.jks` with Google's PEPK tool as
+   the console explains). The website already offers an APK signed with this key; if
+   Google generates a new signing key instead, people who installed the website APK
+   can't update to the Play version without uninstalling (and losing their data).
 3. Add testers (email list), roll out, open the opt-in link on a phone.
 4. New personal developer accounts must run a **closed test with at least 12 testers
    for 14 days** before production access is granted.

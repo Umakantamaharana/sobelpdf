@@ -1,0 +1,19 @@
+{
+  "name": "@sobelpdf/desktop",
+  "version": "1.0.2",
+  "private": true,
+  "type": "module",
+  "description": "sobelpdf desktop app (Windows, macOS, Linux): Electron around apps/web/dist.",
+  "author": "Umakanta Maharana",
+  "homepage": "https://sobelpdf.stirixo.com",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "dist": "vite build && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

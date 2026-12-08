@@ -18,6 +18,8 @@
     "android:sync": "npm run build:web && npm run sync -w @sobelpdf/android",
     "android:apk": "npm run build:web && npm run apk -w @sobelpdf/android",
     "android:aab": "npm run build:web && npm run aab -w @sobelpdf/android",
+    "desktop:start": "npm run build:web && npm run start -w @sobelpdf/desktop",
+    "desktop:dist": "npm run build:web && npm run dist -w @sobelpdf/desktop",
     "site:app": "npm run build:web && rm -rf sobelpdf-chrome-extension/app && cp -r apps/web/dist sobelpdf-chrome-extension/app"
   },
   "devDependencies": {

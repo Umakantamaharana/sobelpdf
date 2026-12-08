@@ -453,8 +453,9 @@ Next, in order:
    `convertToViewportRectangle`, and decodes JBIG2 / JPEG 2000 with WASM (`wasmUrl`).
 2. Android release: ~~icon + splash, signing, AAB, listing text, native Download/Print~~
    done (see "Android app"); left: upload to Play Console, screenshots, closed test.
-3. `apps/desktop` (Electron): PDF file association, open-with, auto-update; Linux built
-   here, Windows/macOS in GitHub Actions (signing certificates needed).
+3. ~~`apps/desktop` (Electron)~~ built: Linux AppImage/deb/rpm here, Windows/macOS in
+   GitHub Actions (see "Desktop app"). Left: code signing, auto-update (needs a public
+   place for the installers), public downloads.
 4. Opt-in "Sync with Google Drive": `drive.appdata` (non-sensitive scope), settings +
    annotations (merge by annotation id) + reading positions + recents metadata; auth per
    shell (GIS on the web, `chrome.identity` in the extension, Google sign-in on Android,
@@ -462,6 +463,29 @@ Next, in order:
 5. PDFium-WASM (EmbedPDF) spike behind an engine interface → forms, real annotations,
    signatures, organise pages; replace pdf-lib.
 6. Pro: an `entitlements` module first; payments (web/desktop store + Play Billing) later.
+
+## Desktop app (Electron)
+
+- `apps/desktop/`: `src/main.ts` (main process), `src/preload.ts`, `vite.config.ts` (bundles
+  both to `dist-electron/*.cjs`), `electron-builder.yml` (targets, PDF file association,
+  icons from `brand/build.mjs` in `build/`). Electron is pinned to an exact version
+  (electron-builder needs it).
+- `npm run desktop:start` runs it from source; `npm run desktop:dist` builds
+  `apps/desktop/release/sobelpdf-<v>-x86_64.AppImage`, `sobelpdf_<v>_amd64.deb` and
+  `sobelpdf-<v>.x86_64.rpm`. The rpm needs `source ~/.local/opt/rpm/env.sh` first
+  (rpmbuild extracted from Ubuntu debs into the user's home, no sudo).
+- Windows (NSIS installer) and macOS (dmg, arm64 + x64): GitHub → Actions → "Desktop app" →
+  Run workflow (or push a `v*` tag); installers are the run's artifacts. All unsigned:
+  Windows shows SmartScreen ("More info → Run anyway"), macOS needs right-click → Open
+  (or `xattr -dr com.apple.quarantine`). Signing: macOS = Apple Developer Program
+  (Developer ID + notarization, $99/yr); Windows = Microsoft Store (Store signs) or an OV
+  certificate (Azure Artifact Signing does not take individuals outside US/Canada).
+- Tested headless here (`--ozone-platform=headless`, CDP; Playwright's Electron launcher
+  times out with Electron 45): opens a PDF from the command line and from a `file://` URL,
+  renders, cross-origin isolated, pdf.js WASM served, recents/Continue reading, second
+  launch hands its file to the running window, no navigation away from the app.
+  Unpacked build, AppImage and from-source all pass. Not yet tried on a real desktop
+  session, Windows or macOS.
 
 ## Android app (Capacitor)
 

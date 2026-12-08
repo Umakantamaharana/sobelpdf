@@ -1,0 +1,52 @@
+# Builds the sobelpdf desktop app for Windows, macOS and Linux (electron-builder,
+# apps/desktop). Run it from the Actions tab ("Run workflow") or by pushing a tag
+# like v1.0.3. The installers are attached to the run as artifacts (Summary page →
+# Artifacts). Unsigned until code-signing certificates are set up (see HANDOFF.md).
+name: Desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+            files: apps/desktop/release/*.exe
+          - os: macos-latest
+            target: --mac
+            files: apps/desktop/release/*.dmg
+          - os: ubuntu-latest
+            target: --linux
+            files: |
+              apps/desktop/release/*.AppImage
+              apps/desktop/release/*.deb
+              apps/desktop/release/*.rpm
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false' # no signing yet
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: rpm tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm run build:web
+      - name: Package
+        working-directory: apps/desktop
+        run: npx vite build && npx electron-builder ${{ matrix.target }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sobelpdf-${{ runner.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 30

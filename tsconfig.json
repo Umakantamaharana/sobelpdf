@@ -25,6 +25,8 @@
     "apps/extension/src",
     "apps/extension/manifest.json",
     "apps/extension/vite.config.ts",
-    "apps/web/*.ts"
+    "apps/web/*.ts",
+    "apps/desktop/src",
+    "apps/desktop/vite.config.ts"
   ]
 }
