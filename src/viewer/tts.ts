@@ -24,6 +24,23 @@
  * runs in a dedicated worker (kokoroWorker.ts) so the page never freezes.
  */
 
+// Android's WebView (the Android app) has no Web Speech API at all. Install an
+// inert stand-in so the rest of this file can keep calling it: it has no voices
+// and every utterance ends in an error, which falls through to the AI voice /
+// "cancelled" path instead of throwing at import time and blanking the reader.
+if (typeof window !== 'undefined' && !('speechSynthesis' in window)) {
+  const noop = () => {};
+  Object.assign(window, {
+    speechSynthesis: {
+      cancel: noop, pause: noop, resume: noop,
+      getVoices: () => [],
+      addEventListener: noop,
+      speak: (u: { onerror?: () => void }) => setTimeout(() => u.onerror?.(), 0),
+    },
+    SpeechSynthesisUtterance: class { constructor(public text = '') {} },
+  });
+}
+
 import { PDFViewer } from './pdfViewer';
 import { settings } from '../core/settings';
 import { icon } from '../ui/icons';
