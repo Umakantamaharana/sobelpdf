@@ -1,7 +1,10 @@
 package com.stirixo.sobelpdf;
 
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.OpenableColumns;
+import android.webkit.JavascriptInterface;
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 
@@ -15,6 +18,20 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle savedInstanceState) {
     normalise(getIntent());
     super.onCreate(savedInstanceState);
+    // Lets the web app ask for the display name of the PDF it was handed (a
+    // content:// URI has no file name in it). Read-only, and only for URIs this
+    // app was granted access to.
+    getBridge().getWebView().addJavascriptInterface(new NameLookup(), "SobelNative");
+  }
+
+  private class NameLookup {
+    @JavascriptInterface
+    public String displayName(String uri) {
+      try (Cursor c = getContentResolver().query(Uri.parse(uri), new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+        if (c != null && c.moveToFirst()) return c.getString(0);
+      } catch (Exception ignored) {}
+      return "";
+    }
   }
 
   @Override

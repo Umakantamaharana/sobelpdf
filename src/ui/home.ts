@@ -173,7 +173,7 @@ export class HomeScreen {
       <div class="home-body">
         <section class="home-open" aria-label="Open a document">
           <h1>Open a PDF</h1>
-          <p class="home-sub">Drop a file anywhere in this window, choose one, or paste a link.</p>
+          <p class="home-sub">${matchMedia('(hover: none) and (pointer: coarse)').matches ? 'Choose a PDF or paste a link.' : 'Drop a file anywhere in this window, choose one, or paste a link.'}</p>
           <div class="home-open-row">
             <button type="button" class="home-primary" data-act="pick">${icon('files')}<span>Open file</span><kbd>Ctrl+O</kbd></button>
             <form class="home-url" autocomplete="off">

@@ -27,6 +27,9 @@ import { dismiss } from '../ui/motion';
 
 /** 150 DPI relative to pdf.js's 72 DPI base scale. */
 const PRINT_SCALE = 150 / 72;
+/** Fallback resolution (and the projected total time that triggers it). */
+const SLOW_PRINT_SCALE = 120 / 72;
+const SLOW_JOB_MS = 8_000;
 /** Cap for one page's longest bitmap edge (huge posters / drawings). */
 const MAX_EDGE_PX = 4096;
 
@@ -129,14 +132,21 @@ export async function printDocument(
   freeContainer(container);
   const total = doc.numPages;
   const progress = buildProgress(total);
-  const scratch = document.createElement('canvas');
+  // Two scratch canvases: while one page is encoded to JPEG (off the main
+  // thread) and decoded, the next one is already rendering into the other.
+  const scratch = [document.createElement('canvas'), document.createElement('canvas')];
+  const jobs: Promise<void>[] = [];
+  let dead = false; // set when this run ends, so late jobs free their blobs
   pdf.setRenderingPaused(true);
 
   const finish = () => {
+    dead = true;
     document.body.classList.remove('is-printing');
     freeContainer(container);
-    scratch.width = 0;
-    scratch.height = 0;
+    for (const c of scratch) {
+      c.width = 0;
+      c.height = 0;
+    }
     currentTask = null;
     printing = false;
     pdf.setRenderingPaused(false);
@@ -144,24 +154,39 @@ export async function printDocument(
 
   try {
     await nextFrame(); // let the panel paint before the first heavy render
+    let lastYield = performance.now();
+    const started = performance.now();
+    let dpiScale = PRINT_SCALE;
     for (let pageNum = 1; pageNum <= total; pageNum++) {
       // Abort cleanly if cancelled, or the document was closed or swapped.
+      if (cancelRequested || pdf.getDocument() !== doc) break;
+
+      // Slow machine? After a few pages, if the whole job would take long, print
+      // the rest at 120 DPI (still crisp text, ~35% fewer pixels to render,
+      // encode and lay out in the print preview).
+      if (pageNum === 4 && total > 12 && dpiScale === PRINT_SCALE) {
+        const perPage = (performance.now() - started) / 3;
+        if (perPage * total > SLOW_JOB_MS) dpiScale = SLOW_PRINT_SCALE;
+      }
+
+      const slot = scratch[pageNum % 2];
+      await jobs[pageNum - 2]; // that canvas must be fully encoded before reuse
       if (cancelRequested || pdf.getDocument() !== doc) break;
 
       const page = await doc.getPage(pageNum);
       const rotation = (page.rotate + pdf.state.rotation) % 360;
       const vpUnrot = page.getViewport({ scale: 1, rotation: 0 });
       const longest = Math.max(vpUnrot.width, vpUnrot.height);
-      const scale = Math.min(PRINT_SCALE, MAX_EDGE_PX / longest);
+      const scale = Math.min(dpiScale, MAX_EDGE_PX / longest);
       const vpPrint = page.getViewport({ scale, rotation });
 
-      scratch.width = Math.max(1, Math.round(vpPrint.width));
-      scratch.height = Math.max(1, Math.round(vpPrint.height));
-      const ctx = scratch.getContext('2d', { alpha: false })!;
+      slot.width = Math.max(1, Math.round(vpPrint.width));
+      slot.height = Math.max(1, Math.round(vpPrint.height));
+      const ctx = slot.getContext('2d', { alpha: false })!;
       ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, scratch.width, scratch.height);
-      const sx = scratch.width / vpPrint.width;
-      const sy = scratch.height / vpPrint.height;
+      ctx.fillRect(0, 0, slot.width, slot.height);
+      const sx = slot.width / vpPrint.width;
+      const sy = slot.height / vpPrint.height;
       const task = page.render({
         canvasContext: ctx,
         viewport: vpPrint,
@@ -173,23 +198,33 @@ export async function printDocument(
       currentTask = null;
       if (cancelRequested) break;
 
-      await annot.drawPageToCanvas(pageNum, scratch, rotation, vpUnrot.width, vpUnrot.height);
-      const blob = await canvasToBlob(scratch);
-      const url = URL.createObjectURL(blob);
+      await annot.drawPageToCanvas(pageNum, slot, rotation, vpUnrot.width, vpUnrot.height);
+
+      // Sheets are added in page order now; the image fills in when encoded.
       const sheet = document.createElement('div');
       sheet.className = 'print-sheet';
       const img = document.createElement('img');
       img.className = 'print-canvas';
       img.alt = '';
-      await loadImage(img, url);
       sheet.appendChild(img);
       container.appendChild(sheet);
+      jobs[pageNum - 1] = (async () => {
+        const blob = await canvasToBlob(slot);
+        const url = URL.createObjectURL(blob);
+        if (dead) return void URL.revokeObjectURL(url);
+        await loadImage(img, url);
+      })();
       // Free the page's parsed resources unless it is also shown on screen.
       if (!pdf.getPageCanvas(pageNum)) page.cleanup();
 
       progress.set(pageNum);
-      await nextFrame(); // keep the UI (counter, Cancel) responsive
+      // Yield to paint (counter, Cancel) about every 80 ms, not after every page.
+      if (performance.now() - lastYield > 80) {
+        await nextFrame();
+        lastYield = performance.now();
+      }
     }
+    await Promise.all(jobs);
 
     dismiss(progress.el);
     if (cancelRequested || pdf.getDocument() !== doc) {
@@ -197,8 +232,10 @@ export async function printDocument(
       if (cancelRequested) toast('Print cancelled');
       return;
     }
-    scratch.width = 0;
-    scratch.height = 0;
+    for (const c of scratch) {
+      c.width = 0;
+      c.height = 0;
+    }
     document.body.classList.add('is-printing');
     window.addEventListener('afterprint', finish, { once: true });
     window.print();

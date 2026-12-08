@@ -371,7 +371,7 @@ async function makeThumb(pdf: PDFViewer): Promise<string | undefined> {
  *    Retry / Choose file.
  */
 async function openFromUrl(pdf: PDFViewer, annot: AnnotationManager, url: string, initialPage?: number): Promise<void> {
-  const attempt = () => openDocument(pdf, annot, url, undefined, initialPage);
+  const attempt = () => openDocument(pdf, annot, url, new URLSearchParams(location.search).get('name') || undefined, initialPage);
   if (/^https?:/i.test(url)) {
     // Send the Referer the file server expects with the reader's own fetch.
     await platform.message({ type: 'prepare-fetch', url, referer: expectedReferer(url) });

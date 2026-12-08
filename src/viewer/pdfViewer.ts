@@ -805,8 +805,8 @@ export class PDFViewer {
   private async restorePosition(p: { page: number; top: number; left: number }): Promise<void> {
     if (this.state.layout === 'single') return this.goToPage(p.page);
     this.state.page = p.page;
-    const behavior: ScrollBehavior = this.container.classList.contains('smooth') ? 'smooth' : 'auto';
-    this.container.scrollTo({ top: p.top, left: p.left, behavior });
+    if (p.left !== this.container.scrollLeft) this.container.scrollLeft = p.left;
+    this.glideTo(p.top);
     await this.renderPage(p.page);
     this.emit();
   }
@@ -901,8 +901,11 @@ export class PDFViewer {
     } else {
       // Honor the smoothScroll setting (the container carries a `.smooth` class)
       // so disabling it makes page jumps instant everywhere, not just on wheel.
-      const behavior: ScrollBehavior = this.container.classList.contains('smooth') ? 'smooth' : 'auto';
-      this.entries[page - 1]?.el.scrollIntoView({ behavior, block: 'start' });
+      const el = this.entries[page - 1]?.el;
+      if (el) {
+        const top = el.getBoundingClientRect().top - this.container.getBoundingClientRect().top + this.container.scrollTop;
+        this.glideTo(top);
+      }
       await this.renderPage(page);
     }
     this.emit();
@@ -944,8 +947,7 @@ export class PDFViewer {
     this.state.page = target.page;
     const scale = await this.effectiveScale();
     const pageTop = entry.el.getBoundingClientRect().top - this.container.getBoundingClientRect().top + this.container.scrollTop;
-    const behavior: ScrollBehavior = this.container.classList.contains('smooth') ? 'smooth' : 'auto';
-    this.container.scrollTo({ top: Math.max(0, pageTop + target.top * scale - 12), behavior });
+    this.glideTo(Math.max(0, pageTop + target.top * scale - 12));
     await this.renderPage(target.page);
     this.emit();
   }
@@ -986,6 +988,42 @@ export class PDFViewer {
     const base = this.scrollRaf != null ? this.scrollTarget : this.container.scrollTop;
     this.scrollTarget = Math.max(0, Math.min(maxTop, base + delta));
     this.animateScroll();
+  }
+
+  /**
+   * Scroll to an absolute offset: a straight, one-direction glide (our own
+   * tween, same as scrollBy). The browser's native smooth scroll was replaced
+   * because it is re-targeted by every layout change while pages render, which
+   * showed up as a stutter or a back-and-forth. Far jumps first snap to within
+   * 1.5 screens of the target so the glide stays short and few pages render.
+   */
+  glideTo(top: number): void {
+    const el = this.container;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    const target = Math.max(0, Math.min(maxTop, Math.round(top)));
+    if (!el.classList.contains('smooth')) {
+      this.cancelGlide();
+      el.scrollTop = target;
+      return;
+    }
+    if (!this.glideGuard) {
+      this.glideGuard = true;
+      // The user taking over (wheel, touch, drag) ends any glide in progress.
+      for (const ev of ['wheel', 'touchstart', 'pointerdown'] as const) {
+        el.addEventListener(ev, () => this.cancelGlide(), { passive: true });
+      }
+    }
+    const reach = el.clientHeight * 1.5;
+    const dist = target - el.scrollTop;
+    if (Math.abs(dist) > reach) el.scrollTop = target - Math.sign(dist) * reach;
+    this.scrollTarget = target;
+    this.animateScroll();
+  }
+
+  private glideGuard = false;
+  private cancelGlide(): void {
+    if (this.scrollRaf != null) cancelAnimationFrame(this.scrollRaf);
+    this.scrollRaf = null;
   }
 
   private animateScroll(): void {

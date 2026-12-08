@@ -448,8 +448,17 @@ package** → **Submit for review**. Users update automatically.
   SDK in `~/Android/Sdk`, platform 35/36). Capacitor 9's CLI needs Node >= 24
   (`~/.local/opt/node-v24.22.3-linux-x64/bin` on PATH).
 - `npm run android:apk` builds `android/app/build/outputs/apk/debug/app-debug.apk`.
-- No emulator here: `/dev/kvm` is not accessible to this user (needs the `kvm` group), so
-  test the APK on a phone (`adb install -r app-debug.apk`).
+- Emulator (user-local, AVD `pixel`, Android 35 x86_64): needs `/dev/kvm` access (a udev rule
+  `KERNEL=="kvm", GROUP="kvm", MODE="0666"` was added by the admin). Boot it with
+  `-gpu guest` (swiftshader_indirect kills the emulator as soon as a PDF renders) and run the
+  whole session inside ONE shell call (the emulator does not outlive the tool call). Test script:
+  boot, install, `am start --grant-read-uri-permission -a VIEW -d content://media/external/file/<id> -t application/pdf`
+  (and a `SEND` with `--eu android.intent.extra.STREAM`), screenshots with `adb exec-out screencap -p`.
+- Verified on the emulator: home screen, Open with, Share, file name from the content URI
+  (`SobelNative.displayName`), reading, page buttons, sidebar overlay, Back (sidebar → home → background).
+- Known: a `content://` grant ends when the app's task ends, so "Continue reading" for a file
+  opened this way fails after the app is closed. Fix next: copy the PDF into recents (<= 60 MB) like
+  local files on the web.
 - Not done yet: app icon/splash from `brand/`, release signing + AAB, Play listing,
   touch text selection / annotation UX on a real device, COOP/COEP threads (not available
   in the WebView; the AI voice runs single-threaded there).
