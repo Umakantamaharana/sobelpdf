@@ -10,15 +10,16 @@ it before making changes. For status and the release checklist see
 Chrome extension, a web app / PWA (`sobelpdf.stirixo.com/app/`) and an Android app
 (Capacitor), all built from the same code.
 
-- **Stack:** TypeScript + Vite (+ `@crxjs/vite-plugin` for the extension), npm
-  workspaces. No framework; plain DOM and classes.
+- **Stack:** TypeScript + Vite 8 (Rolldown; + `@crxjs/vite-plugin` 3 for the extension),
+  npm workspaces. Node >= 20.19. No framework; plain DOM and classes.
 
 ## Repository layout
 
 ```
 packages/reader/   the product, shared by every shell
   src/core|ui|viewer|platform|shim   (imported as @sobelpdf/reader/<path>)
-  public/pdfjs/    pdf.js cmaps + standard fonts (copied into every build)
+  public/pdfjs/    pdf.js cmaps, standard fonts, WASM image decoders, ICC profiles
+                   (synced from pdfjs-dist by scripts/sync-pdfjs-assets.mjs)
   vite.shared.ts   aliases / worker settings every app's vite config merges
 apps/extension/    MV3 extension: manifest.json, service worker, popup, viewer.html, icons, store tiles
 apps/web/          web app / PWA: index.html, pwa.ts, native.ts (Android glue), sw.template.js, manifest
@@ -29,15 +30,18 @@ sobelpdf-chrome-extension/   the website (separate git repo, ignored here)
 Build output goes to `apps/*/dist`. Reader code never imports from `apps/`; an app
 imports the reader through `@sobelpdf/reader/...`. Paths like `core/schema.ts` or
 `viewer/pdfViewer.ts` below are under `packages/reader/src/`.
-- **Runtime libraries:** `pdfjs-dist` (rendering), `pdf-lib` (annotated export),
+- **Runtime libraries:** `pdfjs-dist` 6 (rendering; import the **legacy** build,
+  `pdfjs-dist/legacy/build/pdf.mjs`: the modern one calls `URL.parse`, `Map.getOrInsert`…
+  unguarded and fails on older Android WebViews and Safari), `pdf-lib` (annotated export),
   `kokoro-js` + `@huggingface/transformers` / `onnxruntime-web` (neural TTS).
 
 ## Commands
 
 ```bash
 npm install --onnxruntime-node-install-cuda=skip   # skip the optional CUDA download
-npm run build       # tsc --noEmit THEN the extension → apps/extension/dist (run this to verify a change)
-npm run build:web   # tsc --noEmit THEN the web app → apps/web/dist
+npm run build       # pdf.js asset sync, tsc --noEmit, THEN the extension → apps/extension/dist
+                    # (run this to verify a change)
+npm run build:web   # same, THEN the web app → apps/web/dist
 npm run build:all   # both
 npm run site:app    # build:web, then copy apps/web/dist into the website repo's app/
 npm run android:apk # build:web, cap sync, Gradle debug APK (needs `source ~/Android/env.sh`
@@ -58,8 +62,8 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
 
 - **No remote code.** The CSP is `script-src 'self' 'wasm-unsafe-eval'; worker-src
   'self'`, so everything must be bundled. The pdf.js worker, the ONNX Runtime WASM and
-  the voice worker are emitted locally by Vite; pdf.js cmaps and standard fonts ship in
-  `packages/reader/public/pdfjs/`. Never add CDN scripts, fonts or icons. Icons are inline SVG
+  the voice worker are emitted locally by Vite; pdf.js cmaps, standard fonts, WASM
+  decoders (`wasmUrl`) and ICC profiles (`iccUrl`) ship in `packages/reader/public/pdfjs/`. Never add CDN scripts, fonts or icons. Icons are inline SVG
   (`ui/icons.ts`) and fonts are local system stacks.
 - **ONNX WASM path:** transformers.js sets `env.backends.onnx.wasm.wasmPaths` to a
   jsDelivr URL on import, and ORT would `import()` its `.mjs` glue from there, which the

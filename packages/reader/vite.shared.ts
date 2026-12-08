@@ -36,4 +36,7 @@ export const readerConfig: UserConfig = {
   // Keep heavy, pre-built WASM/ONNX out of the dep optimizer.
   optimizeDeps: { exclude: ['kokoro-js', 'pdfjs-dist'] },
   worker: { format: 'es' },
+  // The big chunks are expected: pdf.js (viewer + worker, ~1.9 MB) and the
+  // optional AI voice (kokoro / transformers, loaded only when it is used).
+  build: { chunkSizeWarningLimit: 1500 },
 };

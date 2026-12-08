@@ -4,6 +4,8 @@
  * or default app), open it in the reader through Capacitor's local content
  * route, and make the system Back button walk back through the app's history.
  */
+import { settings } from '@sobelpdf/reader/core/settings';
+
 type Native = { displayName?: (uri: string) => string; canRead?: (uri: string) => boolean };
 type Cap = { isNativePlatform?: () => boolean; convertFileSrc?: (u: string) => string };
 const cap = (window as unknown as { Capacitor?: Cap }).Capacitor;
@@ -53,7 +55,7 @@ if (cap?.isNativePlatform?.()) {
     // so decide from the page itself.
     App.addListener('backButton', () => {
       if (document.body.classList.contains('sidebar-open')) {
-        void import('@sobelpdf/reader/core/settings').then(({ settings }) => settings.set('viewing.sidebar.visible', false));
+        settings.set('viewing.sidebar.visible', false);
       } else if (location.search) {
         if (history.length > 1) history.back();
         else location.replace(new URL('./', location.href).href);

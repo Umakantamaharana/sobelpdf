@@ -197,7 +197,7 @@ and `?` shows them in the reader.
 
 ## Install from source
 
-Requirements: Node 18+ (22 recommended) and Chrome / Chromium 116+.
+Requirements: Node 20.19+ (22 recommended) and Chrome / Chromium 116+.
 
 ```bash
 npm install --onnxruntime-node-install-cuda=skip
@@ -311,7 +311,7 @@ packages/reader/      The reader, shared by every app (imported as @sobelpdf/rea
     toolbar.ts  annotationBar.ts  displayPanel.ts (night mode)  sidebarPanel.ts
     colorPicker.ts  commandPalette.ts  tooltip.ts  motion.ts  icons.ts (inline SVG)
   shim/node-empty.ts Stubs Node built-ins that kokoro-js imports on an unused server path
- public/pdfjs/       Bundled pdf.js character maps + standard fonts
+ public/pdfjs/       Bundled pdf.js character maps, standard fonts, WASM decoders, ICC profiles
  vite.shared.ts      Build settings every app merges (aliases, worker format)
 apps/extension/       Chrome / Edge extension: manifest.json, src/background/service-worker.ts
                       (PDF redirect, context menu, commands), src/ui/popup (on/off switch),

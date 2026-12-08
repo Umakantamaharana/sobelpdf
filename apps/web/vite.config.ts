@@ -15,10 +15,10 @@ import { defineConfig, mergeConfig, type Plugin } from 'vite';
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readerConfig, READER_PUBLIC } from '../../packages/reader/vite.shared';
+import { readerConfig, READER_PUBLIC } from '../../packages/reader/vite.shared.ts';
 
-const root = __dirname;
-const outDir = resolve(__dirname, 'dist');
+const root = import.meta.dirname;
+const outDir = resolve(root, 'dist');
 
 /** Files fetched only by the optional AI voice: cached on first use, not up front. */
 const LAZY = /(ort-wasm|kokoro|transformers|onnx)/i;
@@ -54,7 +54,7 @@ export default defineConfig(
       outDir,
       emptyOutDir: true,
       target: 'esnext',
-      rollupOptions: { input: { index: resolve(root, 'index.html') } },
+      rolldownOptions: { input: { index: resolve(root, 'index.html') } },
     },
   }),
 );

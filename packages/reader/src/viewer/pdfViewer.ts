@@ -17,10 +17,14 @@
  */
 
 import { platform } from '../platform';
-import * as pdfjsLib from 'pdfjs-dist';
-import { TextLayer } from 'pdfjs-dist';
-import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
-import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// The "legacy" build of pdf.js: the modern one calls URL.parse, Map.getOrInsert,
+// Math.sumPrecise … unguarded, which older Android WebViews, Safari and
+// not-yet-updated browsers lack ("URL.parse is not a function"). Legacy adds
+// those polyfills for ~115 KB more and the same rendering speed.
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { TextLayer } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerSrc from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { LayoutMode, FitMode } from '../core/schema';
 import { guardTextLayer } from './selectionGuard';
 
@@ -684,7 +688,7 @@ export class PDFViewer {
   }
 
   /** Render the selectable/searchable text layer over a page's canvas. */
-  private async renderTextLayer(entry: PageEntry, page: PDFPageProxy, viewport: any): Promise<void> {
+  private async renderTextLayer(entry: PageEntry, page: PDFPageProxy, viewport: PageViewport): Promise<void> {
     if (entry.textLayerRendered) {
       // Zoom / rotation: re-fit the existing spans instead of rebuilding them
       // (a rebuild re-streams the text and re-measures every span). The spans
@@ -717,7 +721,7 @@ export class PDFViewer {
    * re-layout. Internal destinations jump (with Back history), named actions
    * map to navigation, and web/mail links open in a new tab.
    */
-  private async renderLinks(entry: PageEntry, page: PDFPageProxy, viewport: any): Promise<void> {
+  private async renderLinks(entry: PageEntry, page: PDFPageProxy, viewport: PageViewport): Promise<void> {
     let annots: any[] = [];
     try {
       annots = await page.getAnnotations({ intent: 'display' });
@@ -731,7 +735,9 @@ export class PDFViewer {
       const url: string | undefined = a.url && /^(https?|mailto):/i.test(a.url) ? a.url : undefined;
       const action: string | undefined = a.action;
       if (!hasDest && !url && !action) continue;
-      const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(a.rect);
+      // (pdf.js 6 dropped convertToViewportRectangle: map the two corners.)
+      const [x1, y1] = viewport.convertToViewportPoint(a.rect[0], a.rect[1]);
+      const [x2, y2] = viewport.convertToViewportPoint(a.rect[2], a.rect[3]);
       const left = Math.min(x1, x2), top = Math.min(y1, y2);
       const w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
       if (w < 1 || h < 1) continue;

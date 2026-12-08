@@ -8,19 +8,19 @@
  */
 import { defineConfig, mergeConfig } from 'vite';
 import { crx } from '@crxjs/vite-plugin';
-import { readerConfig, READER_PUBLIC } from '../../packages/reader/vite.shared';
-import manifest from './manifest.json';
+import { readerConfig, READER_PUBLIC } from '../../packages/reader/vite.shared.ts';
+import manifest from './manifest.json' with { type: 'json' };
 
 export default defineConfig(
   mergeConfig(readerConfig, {
-    root: __dirname,
+    root: import.meta.dirname,
     publicDir: READER_PUBLIC,
     plugins: [crx({ manifest })],
     build: {
       outDir: 'dist',
       emptyOutDir: true,
       target: 'esnext', // top-level await + WASM in the viewer and the voice worker
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           viewer: 'src/viewer/viewer.html',
           popup: 'src/ui/popup.html',

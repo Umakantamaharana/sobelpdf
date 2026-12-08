@@ -433,7 +433,8 @@ package** → **Submit for review**. Users update automatically.
 - Commits are authored by **Umakanta Maharana** (`umakantamaharana70@gmail.com`), with no
   AI attribution trailers.
 - `node_modules/`, `apps/*/dist/` and `releases/` are git-ignored. `packages/reader/public/pdfjs/` **is** committed, so the
-  repo builds self-contained.
+  repo builds self-contained; every build re-syncs it from `pdfjs-dist`
+  (`scripts/sync-pdfjs-assets.mjs`), so commit it after a pdf.js upgrade.
 - Remote: `https://github.com/Umakantamaharana/pdf-reader.git` (private). Pushing over
   HTTPS needs a GitHub personal access token, or use SSH.
 
@@ -447,7 +448,9 @@ npm workspaces rather than pnpm: same layout, no extra tool, and the voice stack
 on hoisted transitive packages (transformers → onnxruntime-web).
 
 Next, in order:
-1. pdf.js 4.x → 5.x and Vite upgrade (check @crxjs), re-run every check.
+1. ~~pdf.js and Vite upgrade~~ done (pdf.js 6.5 legacy build, Vite 8, @crxjs 3; builds
+   ~4× faster). pdf.js 6 needs `canvas` in `render()`, dropped
+   `convertToViewportRectangle`, and decodes JBIG2 / JPEG 2000 with WASM (`wasmUrl`).
 2. Android release: icon + splash from `brand/`, release keystore (kept by the owner),
    AAB, Play listing + data-safety form, closed test.
 3. `apps/desktop` (Electron): PDF file association, open-with, auto-update; Linux built
