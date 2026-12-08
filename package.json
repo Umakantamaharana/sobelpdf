@@ -10,14 +10,20 @@
     "typecheck": "tsc --noEmit",
     "build:web": "tsc --noEmit && vite build -c vite.web.config.ts",
     "build:all": "npm run build && vite build -c vite.web.config.ts",
+    "android:sync": "npm run build:web && cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "site:app": "npm run build:web && rm -rf sobelpdf-chrome-extension/app && cp -r dist-web sobelpdf-chrome-extension/app"
   },
   "dependencies": {
-    "pdfjs-dist": "^4.7.76",
+    "kokoro-js": "^1.2.0",
     "pdf-lib": "^1.17.1",
-    "kokoro-js": "^1.2.0"
+    "pdfjs-dist": "^4.7.76"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
     "@crxjs/vite-plugin": "^2.0.0",
     "@types/chrome": "^0.0.287",
     "typescript": "^5.6.0",

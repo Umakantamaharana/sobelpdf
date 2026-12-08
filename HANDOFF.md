@@ -437,3 +437,19 @@ package** → **Submit for review**. Users update automatically.
   repo builds self-contained.
 - Remote: `https://github.com/Umakantamaharana/pdf-reader.git` (private). Pushing over
   HTTPS needs a GitHub personal access token, or use SSH.
+
+## Android app (Capacitor), phase 2 — in progress
+
+- `android/` is the Capacitor project (`capacitor.config.json`, appId `com.stirixo.sobelpdf`,
+  webDir `dist-web`). The web build is the app; `web/native.ts` opens PDFs the OS hands
+  over (Open with / Share, via `MainActivity.java` + the manifest intent filters) and
+  maps the Back button. The service worker is skipped inside the app.
+- Toolchain (user-local, no sudo): `source ~/Android/env.sh` (JDK 21 in `~/.local/opt/jdk-21`,
+  SDK in `~/Android/Sdk`, platform 35/36). Capacitor 9's CLI needs Node >= 24
+  (`~/.local/opt/node-v24.22.3-linux-x64/bin` on PATH).
+- `npm run android:apk` builds `android/app/build/outputs/apk/debug/app-debug.apk`.
+- No emulator here: `/dev/kvm` is not accessible to this user (needs the `kvm` group), so
+  test the APK on a phone (`adb install -r app-debug.apk`).
+- Not done yet: app icon/splash from `brand/`, release signing + AAB, Play listing,
+  touch text selection / annotation UX on a real device, COOP/COEP threads (not available
+  in the WebView; the AI voice runs single-threaded there).
