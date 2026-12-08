@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://sobelpdf.stirixo.com/sitemap.xml

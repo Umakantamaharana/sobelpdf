@@ -13,7 +13,7 @@ Last updated **8 December 2026** · version **1.0.2**.
 - All major features are implemented (see README → Features).
 - Prepared for its first Chrome Web Store submission: unused permissions removed,
   version 1.0.0, privacy policy in `PRIVACY.md`.
-- **Web app / PWA** (`npm run build:web` → `dist-web/`, deployed to
+- **Web app / PWA** (`npm run build:web` → `apps/web/dist/`, deployed to
   `sobelpdf.stirixo.com/app/`) built from the same code through the platform adapter.
   Built and tested locally; **not deployed yet**.
 
@@ -79,8 +79,8 @@ Last updated **8 December 2026** · version **1.0.2**.
   (per-document view state) and *Use browser voice while model loads*. The *Enable
   annotations / Enable TTS* toggles, which did nothing, were removed.
 - Logo: an "s" made of one reading path through the page lines, with the middle line
-  highlighted. Sources in `brand/`; `node brand/build.mjs` renders `icons/` (16/32/48/128),
-  wordmarks, `store/promo-440x280.png` and `store/marquee-1400x560.png`.
+  highlighted. Sources in `brand/`; `node brand/build.mjs` renders `apps/extension/icons/` (16/32/48/128),
+  wordmarks, `apps/extension/store/promo-440x280.png` and `…/marquee-1400x560.png`, and the web app icons.
 
 **Toolbar & settings (latest)**
 
@@ -174,7 +174,7 @@ Last updated **8 December 2026** · version **1.0.2**.
   0.92 for JPEG sources) and shrinks the box to match, so the stored format, export and
   print are unchanged. Move, resize and crop are one undo step each (`UndoOp` kind
   `edit`, in memory only).
-- Website (`sobelpdf-chrome-extension/`, mirrored to `website/`): features, guide,
+- Website (`sobelpdf-chrome-extension/`, its own repo): features, guide,
   FAQ, changelog 1.0.1 and 1.0.2, privacy (opt-in voice, Referer, `webRequest`,
   session host list), and an "Android app coming soon on Google Play" section.
 
@@ -201,7 +201,7 @@ desktop via Electron). Decisions: web app at `/app/` on the existing site, zero
 telemetry, keep TypeScript + Vite + plain DOM + pdf.js; move saving from pdf-lib to
 pdf.js `saveDocument()` when real (editable) annotations are built.
 
-- **Platform adapter** `src/platform/index.ts`: storage (`chrome.storage` or IndexedDB
+- **Platform adapter** `packages/reader/src/platform/index.ts`: storage (`chrome.storage` or IndexedDB
   `sobelpdf`/`kv` + `BroadcastChannel`), asset URLs, messaging. `settings.ts`,
   `annotations.ts`, `viewer.ts`, `pdfViewer.ts` no longer call `chrome.*` directly
   (extension-only paths check `platform.kind`). Storage keys and formats unchanged.
@@ -215,7 +215,7 @@ pdf.js `saveDocument()` when real (editable) annotations are built.
 - View state is saved 800 ms after the last change and flushed on `pagehide` /
   `visibilitychange`. IndexedDB writes call `transaction.commit()`; without it the
   flush was lost on reload (found by the web tests).
-- **Web build**: `vite.web.config.ts`, `web/` (index.html, pwa.ts, sw.template.js,
+- **Web build**: `apps/web/` (vite.config.ts, index.html, pwa.ts, sw.template.js,
   manifest with `file_handlers`, icons from `brand/build.mjs`). The service worker
   precaches the shell (~2.5 MB: app, pdf.js worker, icons). The AI voice bundles and
   WASM (~25 MB) are cached on first use. Pages: network first, cached shell offline.
@@ -245,11 +245,10 @@ pdf.js `saveDocument()` when real (editable) annotations are built.
 
 **Deploying the web app**
 
-1. `npm run site:app` (builds and copies `dist-web/` into `sobelpdf-chrome-extension/app/`).
+1. `npm run site:app` (builds and copies `apps/web/dist/` into `sobelpdf-chrome-extension/app/`).
 2. Commit and push the website repo; Vercel deploys it. Check
    `https://sobelpdf.stirixo.com/app/`: DevTools → Application shows the manifest and
    service worker, and `crossOriginIsolated` is `true` in the console.
-3. `website/` in this repo mirrors the site pages but not `app/` (build output, ignored).
 
 ---
 
@@ -307,11 +306,11 @@ Change them only with a migration.
 | View-state key `sobelpdf.view.<fingerprint>` → `{ page, fit, scale }` | `viewer/viewer.ts` | Additive only. |
 | Web storage: IndexedDB `sobelpdf` (store `kv`, same keys as above) | `platform/index.ts` | Don't rename the database or store. |
 | Recents: IndexedDB `sobelpdf-recents` (`items` keyed by `fp`, `files`) | `core/recents.ts` | Additive fields only; schema changes need an IndexedDB version upgrade. |
-| Web app URL `/app/` and manifest `id` | `web/public/manifest.webmanifest` | Installed apps are identified by `id`; changing it makes a new app. |
+| Web app URL `/app/` and manifest `id` | `apps/web/public/manifest.webmanifest` | Installed apps are identified by `id`; changing it makes a new app. |
 | `ui.toolbarPosition` values (`bottom`, `left`) and `ui.toolbarItems` keys | `schema.ts` | Add new items/positions; don't rename existing ones. |
 | Command ids | `COMMANDS` in `schema.ts` | Persisted in custom keymaps: never rename or reuse, only append. |
-| Manifest `commands` names | `manifest.json` | Chrome stores the user's custom shortcuts by these names. |
-| Extension name / icon | `manifest.json`, `icons/` | Changing them after publishing goes through review again. |
+| Manifest `commands` names | `apps/extension/manifest.json` | Chrome stores the user's custom shortcuts by these names. |
+| Extension name / icon | `apps/extension/manifest.json`, `apps/extension/icons/` | Changing them after publishing goes through review again. |
 
 CSS class names (`lumen-*`), file names and internal APIs are not persisted, so they can
 be renamed at any time.
@@ -355,13 +354,13 @@ be renamed at any time.
 ### 1. Prepare the package
 
 ```bash
-# bump "version" in BOTH manifest.json and package.json for every new upload
+# bump "version" in apps/extension/manifest.json and the package.json files for every new upload
 npm install --onnxruntime-node-install-cuda=skip
 npm run build
-cd dist && zip -r ../sobelpdf-v1.0.2.zip . && cd ..
+cd apps/extension/dist && zip -r ../../../releases/sobelpdf-v1.0.2.zip . && cd ../../..
 ```
 
-Load `dist/` unpacked once more and run the smoke test before uploading.
+Load `apps/extension/dist/` unpacked once more and run the smoke test before uploading.
 
 ### 2. Developer account
 
@@ -383,8 +382,8 @@ Load `dist/` unpacked once more and run the smoke test before uploading.
 2. Choose a category (Productivity / Tools) and a language.
 3. Add at least one screenshot, 1280×800 or 640×400. Suggested set: light mode, dark
    mode, annotations, the Contents sidebar, the read-aloud bar.
-4. Add the small promo tile (`store/promo-440x280.png`, 440×280) and the 128×128 icon
-   (`icons/icon128.png`). Optionally add the marquee tile (`store/marquee-1400x560.png`).
+4. Add the small promo tile (`apps/extension/store/promo-440x280.png`, 440×280) and the 128×128 icon
+   (`apps/extension/icons/icon128.png`). Optionally add the marquee tile (`apps/extension/store/marquee-1400x560.png`).
 
 **Privacy practices tab**
 
@@ -394,7 +393,7 @@ Load `dist/` unpacked once more and run the smoke test before uploading.
 3. **Data usage:** declare that no user data is collected. Tick the certifications that
    data is not sold or transferred.
 4. **Privacy policy URL:** `https://sobelpdf.stirixo.com/privacy.html` (the website in
-   `website/`; keep it in sync with `PRIVACY.md`). Use `https://sobelpdf.stirixo.com`
+   `sobelpdf-chrome-extension/`, its own repo; keep it in sync with `PRIVACY.md`). Use `https://sobelpdf.stirixo.com`
    as the listing's homepage and `/support.html` as the support URL.
 
 **Permission justifications** (paste per permission):
@@ -433,21 +432,44 @@ package** → **Submit for review**. Users update automatically.
   merged into `main`.
 - Commits are authored by **Umakanta Maharana** (`umakantamaharana70@gmail.com`), with no
   AI attribution trailers.
-- `node_modules/`, `dist/` and `dist-web/` are git-ignored. `public/pdfjs/` **is** committed, so the
+- `node_modules/`, `apps/*/dist/` and `releases/` are git-ignored. `packages/reader/public/pdfjs/` **is** committed, so the
   repo builds self-contained.
 - Remote: `https://github.com/Umakantamaharana/pdf-reader.git` (private). Pushing over
   HTTPS needs a GitHub personal access token, or use SSH.
 
+## Repo layout and roadmap (December 2026)
+
+The repo is an npm-workspaces monorepo: `packages/reader` (the shared reader) and
+`apps/extension`, `apps/web`, `apps/android` (thin shells). See CLAUDE.md → "Repository
+layout". Stack decision after review: keep TypeScript + Vite + plain DOM + pdf.js;
+Electron for desktop (Linux WebKitGTK rules out Tauri for now); Capacitor for mobile.
+npm workspaces rather than pnpm: same layout, no extra tool, and the voice stack relies
+on hoisted transitive packages (transformers → onnxruntime-web).
+
+Next, in order:
+1. pdf.js 4.x → 5.x and Vite upgrade (check @crxjs), re-run every check.
+2. Android release: icon + splash from `brand/`, release keystore (kept by the owner),
+   AAB, Play listing + data-safety form, closed test.
+3. `apps/desktop` (Electron): PDF file association, open-with, auto-update; Linux built
+   here, Windows/macOS in GitHub Actions (signing certificates needed).
+4. Opt-in "Sync with Google Drive": `drive.appdata` (non-sensitive scope), settings +
+   annotations (merge by annotation id) + reading positions + recents metadata; auth per
+   shell (GIS on the web, `chrome.identity` in the extension, Google sign-in on Android,
+   loopback PKCE on desktop). Needs a Google Cloud project and OAuth clients.
+5. PDFium-WASM (EmbedPDF) spike behind an engine interface → forms, real annotations,
+   signatures, organise pages; replace pdf-lib.
+6. Pro: an `entitlements` module first; payments (web/desktop store + Play Billing) later.
+
 ## Android app (Capacitor), phase 2 — in progress
 
-- `android/` is the Capacitor project (`capacitor.config.json`, appId `com.stirixo.sobelpdf`,
-  webDir `dist-web`). The web build is the app; `web/native.ts` opens PDFs the OS hands
+- `apps/android/` is the Capacitor project (`capacitor.config.json`, appId `com.stirixo.sobelpdf`,
+  webDir `../web/dist`). The web build is the app; `apps/web/native.ts` opens PDFs the OS hands
   over (Open with / Share, via `MainActivity.java` + the manifest intent filters) and
   maps the Back button. The service worker is skipped inside the app.
 - Toolchain (user-local, no sudo): `source ~/Android/env.sh` (JDK 21 in `~/.local/opt/jdk-21`,
   SDK in `~/Android/Sdk`, platform 35/36). Capacitor 9's CLI needs Node >= 24
   (`~/.local/opt/node-v24.22.3-linux-x64/bin` on PATH).
-- `npm run android:apk` builds `android/app/build/outputs/apk/debug/app-debug.apk`.
+- `npm run android:apk` builds `apps/android/android/app/build/outputs/apk/debug/app-debug.apk`.
 - Emulator (user-local, AVD `pixel`, Android 35 x86_64): needs `/dev/kvm` access (a udev rule
   `KERNEL=="kvm", GROUP="kvm", MODE="0666"` was added by the admin). Boot it with
   `-gpu guest` (swiftshader_indirect kills the emulator as soon as a PDF renders) and run the

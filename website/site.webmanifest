@@ -1,8 +1,0 @@
-{
-  "name": "sobelpdf",
-  "short_name": "sobelpdf",
-  "icons": [{ "src": "/assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }],
-  "theme_color": "#16181d",
-  "background_color": "#fbfaf7",
-  "display": "browser"
-}

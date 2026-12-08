@@ -3,28 +3,22 @@
   "version": "1.0.2",
   "private": true,
   "type": "module",
-  "description": "Keyboard-first PDF reader & annotator (Manifest V3).",
+  "description": "sobelpdf: fast, private PDF reader and annotator. Monorepo: apps/* (extension, web, android) + packages/reader.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "vite build --watch --mode development",
-    "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "build:web": "tsc --noEmit && vite build -c vite.web.config.ts",
-    "build:all": "npm run build && vite build -c vite.web.config.ts",
-    "android:sync": "npm run build:web && cap sync android",
-    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
-    "site:app": "npm run build:web && rm -rf sobelpdf-chrome-extension/app && cp -r dist-web sobelpdf-chrome-extension/app"
-  },
-  "dependencies": {
-    "kokoro-js": "^1.2.0",
-    "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^4.7.76"
+    "build": "tsc --noEmit && npm run build -w @sobelpdf/extension",
+    "build:web": "tsc --noEmit && npm run build -w @sobelpdf/web",
+    "build:all": "tsc --noEmit && npm run build -w @sobelpdf/extension && npm run build -w @sobelpdf/web",
+    "dev": "npm run dev -w @sobelpdf/extension",
+    "android:sync": "npm run build:web && npm run sync -w @sobelpdf/android",
+    "android:apk": "npm run build:web && npm run apk -w @sobelpdf/android",
+    "site:app": "npm run build:web && rm -rf sobelpdf-chrome-extension/app && cp -r apps/web/dist sobelpdf-chrome-extension/app"
   },
   "devDependencies": {
-    "@capacitor/android": "^9.1.1",
-    "@capacitor/app": "^9.0.2",
-    "@capacitor/cli": "^9.1.1",
-    "@capacitor/core": "^9.1.1",
-    "@crxjs/vite-plugin": "^2.0.0",
     "@types/chrome": "^0.0.287",
     "typescript": "^5.6.0",
     "vite": "^5.4.0"

@@ -1,0 +1,18 @@
+{
+  "name": "@sobelpdf/extension",
+  "version": "1.0.2",
+  "private": true,
+  "type": "module",
+  "description": "sobelpdf Chrome / Edge extension (Manifest V3).",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch --mode development"
+  },
+  "dependencies": {
+    "@sobelpdf/reader": "*"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^2.0.0",
+    "@types/chrome": "^0.0.287"
+  }
+}

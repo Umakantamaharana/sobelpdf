@@ -1,0 +1,8 @@
+{
+  "appId": "com.stirixo.sobelpdf",
+  "appName": "sobelpdf",
+  "webDir": "../web/dist",
+  "backgroundColor": "#1a1c22",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" }
+}

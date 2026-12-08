@@ -3,12 +3,7 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": [
-      "ESNext",
-      "DOM",
-      "DOM.Iterable",
-      "WebWorker"
-    ],
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "WebWorker"],
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -16,16 +11,18 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "types": [
-      "chrome",
-      "vite/client"
-    ]
+    "types": ["chrome", "vite/client", "node"],
+    "baseUrl": ".",
+    "paths": {
+      "@sobelpdf/reader/*": ["packages/reader/src/*"]
+    }
   },
   "include": [
-    "src",
-    "web",
-    "manifest.json",
-    "vite.config.ts",
-    "vite.web.config.ts"
+    "packages/reader/src",
+    "packages/reader/vite.shared.ts",
+    "apps/extension/src",
+    "apps/extension/manifest.json",
+    "apps/extension/vite.config.ts",
+    "apps/web/*.ts"
   ]
 }

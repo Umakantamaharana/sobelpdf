@@ -1,0 +1,15 @@
+{
+  "name": "@sobelpdf/web",
+  "version": "1.0.2",
+  "private": true,
+  "type": "module",
+  "description": "sobelpdf web app / PWA (also the page the Android app shows).",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
+    "@sobelpdf/reader": "*"
+  }
+}

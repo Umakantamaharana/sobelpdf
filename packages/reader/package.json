@@ -1,0 +1,17 @@
+{
+  "name": "@sobelpdf/reader",
+  "version": "1.0.2",
+  "private": true,
+  "type": "module",
+  "description": "The sobelpdf reader shared by every shell: core (settings, commands), UI, viewer, platform adapter.",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "kokoro-js": "^1.2.0",
+    "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.7.76"
+  }
+}

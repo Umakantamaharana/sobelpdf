@@ -7,11 +7,28 @@ it before making changes. For status and the release checklist see
 ## What this is
 
 **sobelpdf** is a keyboard-first PDF reader and annotator, shipped as a Manifest V3
-Chrome extension and as a web app / PWA (`sobelpdf.stirixo.com/app/`) built from the
-same code.
+Chrome extension, a web app / PWA (`sobelpdf.stirixo.com/app/`) and an Android app
+(Capacitor), all built from the same code.
 
-- **Stack:** TypeScript + Vite + `@crxjs/vite-plugin`. No framework; plain DOM and
-  classes.
+- **Stack:** TypeScript + Vite (+ `@crxjs/vite-plugin` for the extension), npm
+  workspaces. No framework; plain DOM and classes.
+
+## Repository layout
+
+```
+packages/reader/   the product, shared by every shell
+  src/core|ui|viewer|platform|shim   (imported as @sobelpdf/reader/<path>)
+  public/pdfjs/    pdf.js cmaps + standard fonts (copied into every build)
+  vite.shared.ts   aliases / worker settings every app's vite config merges
+apps/extension/    MV3 extension: manifest.json, service worker, popup, viewer.html, icons, store tiles
+apps/web/          web app / PWA: index.html, pwa.ts, native.ts (Android glue), sw.template.js, manifest
+apps/android/      Capacitor project (android/ Gradle project) wrapping apps/web/dist
+brand/             logo sources + build.mjs (generates every icon)
+sobelpdf-chrome-extension/   the website (separate git repo, ignored here)
+```
+Build output goes to `apps/*/dist`. Reader code never imports from `apps/`; an app
+imports the reader through `@sobelpdf/reader/...`. Paths like `core/schema.ts` or
+`viewer/pdfViewer.ts` below are under `packages/reader/src/`.
 - **Runtime libraries:** `pdfjs-dist` (rendering), `pdf-lib` (annotated export),
   `kokoro-js` + `@huggingface/transformers` / `onnxruntime-web` (neural TTS).
 
@@ -19,11 +36,14 @@ same code.
 
 ```bash
 npm install --onnxruntime-node-install-cuda=skip   # skip the optional CUDA download
-npm run build       # tsc --noEmit THEN vite build → dist/   (run this to verify a change)
-npm run build:web   # tsc --noEmit THEN the web app → dist-web/ (vite.web.config.ts)
-npm run site:app    # build:web, then copy dist-web/ into the website repo's app/
-npm run typecheck   # tsc --noEmit only
-npm run dev         # vite build --watch
+npm run build       # tsc --noEmit THEN the extension → apps/extension/dist (run this to verify a change)
+npm run build:web   # tsc --noEmit THEN the web app → apps/web/dist
+npm run build:all   # both
+npm run site:app    # build:web, then copy apps/web/dist into the website repo's app/
+npm run android:apk # build:web, cap sync, Gradle debug APK (needs `source ~/Android/env.sh`
+                    # and Node >= 24 for the Capacitor CLI)
+npm run typecheck   # tsc --noEmit only (one tsconfig at the root covers every package)
+npm run dev         # extension, vite build --watch
 ```
 
 Shared code must build for both targets: run `npm run build` **and**
@@ -32,19 +52,20 @@ Shared code must build for both targets: run `npm run build` **and**
 There is **no test suite** and **no browser/E2E harness**. Correctness is verified by
 `tsc`, a clean `vite build`, small `tsx` scripts for pure logic (e.g. `readingText.ts`),
 and the manual smoke test in HANDOFF.md. Run `npm run build` after every change. To
-check behaviour, load `dist/` unpacked in `chrome://extensions`.
+check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
 
 ## Hard constraints (MV3 — do not violate)
 
 - **No remote code.** The CSP is `script-src 'self' 'wasm-unsafe-eval'; worker-src
   'self'`, so everything must be bundled. The pdf.js worker, the ONNX Runtime WASM and
   the voice worker are emitted locally by Vite; pdf.js cmaps and standard fonts ship in
-  `public/pdfjs/`. Never add CDN scripts, fonts or icons. Icons are inline SVG
-  (`src/ui/icons.ts`) and fonts are local system stacks.
+  `packages/reader/public/pdfjs/`. Never add CDN scripts, fonts or icons. Icons are inline SVG
+  (`ui/icons.ts`) and fonts are local system stacks.
 - **ONNX WASM path:** transformers.js sets `env.backends.onnx.wasm.wasmPaths` to a
   jsDelivr URL on import, and ORT would `import()` its `.mjs` glue from there, which the
   CSP blocks. `kokoroWorker.ts` overrides it with `{ wasm: <local ?url> }`. Keep that
-  override.
+  override. The `onnxruntime-web/dist/…?url` import is resolved by an alias in
+  `packages/reader/vite.shared.ts` (the package's `exports` hide `dist/`).
 - **Reference bundled pdf.js assets by absolute URL** via
   `chrome.runtime.getURL('pdfjs/…')`, never a relative path. The viewer lives under
   `/src/viewer/`, so relative paths 404.
@@ -53,7 +74,7 @@ check behaviour, load `dist/` unpacked in `chrome://extensions`.
   single-threaded in the extension (its pages are not cross-origin isolated) and with
   up to 8 threads in the web app, which is (COOP/COEP headers in the site's
   `vercel.json`).
-- Anything in `public/` is copied to the extension root. If a page fetches it, it must
+- Anything in `packages/reader/public/` is copied to the extension root. If a page fetches it, it must
   also be listed under `web_accessible_resources`.
 - **Permissions are minimal on purpose** (the store rejects unused ones). Don't add a
   permission without code that uses it, and add its justification to HANDOFF.md.
@@ -64,7 +85,7 @@ check behaviour, load `dist/` unpacked in `chrome://extensions`.
 
 ## Core architecture & data flow
 
-- **Platform adapter (`src/platform/index.ts`).** The only place that knows whether
+- **Platform adapter (`platform/index.ts`).** The only place that knows whether
   it runs as the extension or the web app. Shared code uses `platform.local` /
   `platform.sync` (key-value storage: `chrome.storage` in the extension, IndexedDB +
   `BroadcastChannel` on the web), `platform.assetUrl()` and `platform.message()`.
@@ -78,10 +99,18 @@ check behaviour, load `dist/` unpacked in `chrome://extensions`.
   for local files. Every document opens as its own page load (`?file=`, `?local=<id>`
   for a just-picked file handed over through IndexedDB, `?recent=<fp>`), so Back
   returns to the home screen.
-- **Web app shell** (`web/`): `index.html` (same markup as `viewer.html`), `pwa.ts`
-  (service worker registration), `sw.template.js` (filled in at build time with the
-  precache list), `public/manifest.webmanifest` (with `file_handlers`) and icons made
-  by `brand/build.mjs`. pdf.js assets are copied from `public/pdfjs`.
+- **Web app shell** (`apps/web/`): `index.html` (same markup as the extension's
+  `viewer.html`), `main.ts` (imports the reader), `pwa.ts` (service worker
+  registration), `sw.template.js` (filled in at build time with the precache list),
+  `public/manifest.webmanifest` (with `file_handlers`) and icons made by
+  `brand/build.mjs`.
+- **Android app** (`apps/android/`): Capacitor around `apps/web/dist`. `apps/web/native.ts`
+  (no-op in browsers) opens PDFs handed over by Android (Open with / Share) through
+  Capacitor's `/_capacitor_content_/` route, maps the Back button, and handles the launch
+  intent once per process. `MainActivity.java` turns Share into a view intent and exposes
+  `SobelNative.displayName()` / `canRead()`. Handed-over PDFs are copied into recents
+  (the content grant expires when the app closes). The Android WebView has no Web
+  Speech API: `tts.ts` installs an inert stand-in.
 
 - **`core/schema.ts` is the single source of truth.** It defines `AppSettings`,
   `DEFAULT_SETTINGS` and `COMMANDS` (the command catalogue with default keys).
@@ -142,8 +171,13 @@ check behaviour, load `dist/` unpacked in `chrome://extensions`.
   applied once, then the difference plays back as a transform.
 - **Centring:** block layout + `margin-left: round(…)` snapped to `--dpx`, not flexbox.
   Flex centring clips the left side of a zoomed page.
-- **Smooth scroll** is a rAF tween in `scrollBy`, gated on the scroller's `.smooth`
-  class.
+- **Smooth scroll** is a rAF tween in `scrollBy` (keys) and `glideTo` (page jumps,
+  outline, Back/Forward), gated on the scroller's `.smooth` class. Never use native
+  `scrollIntoView({behavior:'smooth'})` for the page: it is re-targeted by layout
+  changes while pages render (the old back-and-forth). The tween's clock starts at its
+  first frame and progress is clamped to 0..1 (a negative value made easeOutCubic jerk
+  backwards). During a `glideTo`, rendering waits until it lands (`gliding` in `pump`)
+  and the visibility observer leaves `state.page` alone (`holdPage`).
 - **Canvas eviction:** pages more than `KEEP_MARGIN` away are freed and re-render
   (re-firing `onPageRendered`) when they come back.
 - **Links:** `renderLinks` places hit boxes in percent of the page. Internal jumps go
@@ -190,8 +224,8 @@ Annotations are stored **independently of scale**:
 - **CPU speed check** (`noteCpuSpeed`): non-overlapping `wasm` clips are timed. If it is
   slower than real time, the AI voice is turned off once (`tts.cpuCheck` =
   `pending` → `slow`; the user re-enabling it → `keep`).
-- **`src/shim/node-empty.ts`** stubs `fs/promises` and `path` (aliased in
-  `vite.config.ts`) because kokoro-js imports them on an unused server code path.
+- **`shim/node-empty.ts`** stubs `fs/promises` and `path` (aliased in
+  `packages/reader/vite.shared.ts`) because kokoro-js imports them on an unused server code path.
 
 ## UI conventions
 
@@ -216,14 +250,14 @@ Annotations are stored **independently of scale**:
   3. Optionally add a button with `icon(...)`.
 - **Add a setting:**
   1. Add the field to `AppSettings` + `DEFAULT_SETTINGS` (it back-fills).
-  2. Add a control to `SECTIONS` in `src/ui/settingsView.ts` if users should edit it.
+  2. Add a control to `SECTIONS` in `ui/settingsView.ts` if users should edit it.
   3. Read it with `settings.get()` and react with `settings.subscribe()`.
 - **Add a sub-toolbar:** build the bar element, then `dock().register('name', el)`. Open
   and close it with `dock().open/close`, and handle Esc in the `app.escape` command.
 - **Change the logo:** edit `brand/logo.svg` (48/128 px) or `brand/logo-small.svg`
-  (16/32 px), then run `node brand/build.mjs`. It regenerates `icons/*.png`, the
+  (16/32 px), then run `node brand/build.mjs`. It regenerates the extension icons, the web app icons, the
   wordmarks and the store tiles. Don't hand-edit the PNGs.
-- **Add an icon:** add the inner SVG paths to `PATHS` in `src/ui/icons.ts` (24×24,
+- **Add an icon:** add the inner SVG paths to `PATHS` in `ui/icons.ts` (24×24,
   stroke-based, `currentColor`).
 
 ## Commits
@@ -232,4 +266,5 @@ Annotations are stored **independently of scale**:
   config).
 - Do **not** add AI attribution trailers (no `Co-Authored-By` lines for assistants).
 - Use a short imperative subject line; the body groups changes by area.
-- Bump `version` in `manifest.json` + `package.json` for every store upload.
+- Bump `version` in `apps/extension/manifest.json` + the package.json files for every
+  store upload.

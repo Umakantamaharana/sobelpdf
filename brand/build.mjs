@@ -5,12 +5,12 @@
  *   node brand/build.mjs
  *
  * Uses sharp (already in node_modules via @huggingface/transformers).
- *   icons/icon16.png, icon32.png   ← logo-small.svg (simplified for tiny sizes)
- *   icons/icon48.png, icon128.png  ← logo.svg
+ *   apps/extension/icons/icon16.png, icon32.png   ← logo-small.svg (simplified for tiny sizes)
+ *   apps/extension/icons/icon48.png, icon128.png  ← logo.svg
  *   brand/wordmark.svg/.png, brand/wordmark-dark.png
- *   store/promo-440x280.png, store/marquee-1400x560.png
- *   website/assets/og.png (1200×630 link preview), website/favicon.png, website/assets/mark.svg
- *   web/public/icons/*  (web app / PWA: 192, 512, maskable 512, apple-touch 180, favicon)
+ *   apps/extension/store/promo-440x280.png, store/marquee-1400x560.png
+ *   sobelpdf-chrome-extension/ (website repo): assets/og.png (1200×630 link preview), favicon.png, assets/mark*.svg
+ *   apps/web/public/icons/*  (web app / PWA: 192, 512, maskable 512, apple-touch 180, favicon)
  */
 import sharp from 'sharp';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -70,31 +70,31 @@ function promo(w, h) {
 </svg>`;
 }
 
-await png(small, 16, 16, 'icons/icon16.png');
-await png(small, 32, 32, 'icons/icon32.png');
-await png(mark, 48, 48, 'icons/icon48.png');
-await png(mark, 128, 128, 'icons/icon128.png');
+await png(small, 16, 16, 'apps/extension/icons/icon16.png');
+await png(small, 32, 32, 'apps/extension/icons/icon32.png');
+await png(mark, 48, 48, 'apps/extension/icons/icon48.png');
+await png(mark, 128, 128, 'apps/extension/icons/icon128.png');
 
 const wmLight = wordmark({ ink: '#16181d', muted: '#6b707b' });
 writeFileSync(join(here, 'wordmark.svg'), wmLight);
 await png(wmLight, 1040, 256, 'brand/wordmark.png');
 await png(wordmark({ ink: '#ffffff', muted: '#a9adb7' }), 1040, 256, 'brand/wordmark-dark.png');
 
-await png(promo(440, 280), 440, 280, 'store/promo-440x280.png');
-await png(promo(1400, 560), 1400, 560, 'store/marquee-1400x560.png');
+await png(promo(440, 280), 440, 280, 'apps/extension/store/promo-440x280.png');
+await png(promo(1400, 560), 1400, 560, 'apps/extension/store/marquee-1400x560.png');
 
 // Website: link-preview image, favicon and the mark as a standalone SVG.
-await png(promo(1200, 630), 1200, 630, 'website/assets/og.png');
-await png(mark, 180, 180, 'website/assets/apple-touch-icon.png');
-await png(small, 32, 32, 'website/favicon.png');
-writeFileSync(join(root, 'website/assets/mark.svg'), mark);
-writeFileSync(join(root, 'website/assets/mark-small.svg'), small);
+await png(promo(1200, 630), 1200, 630, 'sobelpdf-chrome-extension/assets/og.png');
+await png(mark, 180, 180, 'sobelpdf-chrome-extension/assets/apple-touch-icon.png');
+await png(small, 32, 32, 'sobelpdf-chrome-extension/favicon.png');
+writeFileSync(join(root, 'sobelpdf-chrome-extension/assets/mark.svg'), mark);
+writeFileSync(join(root, 'sobelpdf-chrome-extension/assets/mark-small.svg'), small);
 
 // Web app (PWA). "Maskable" icons are cropped to a circle or squircle by the OS,
 // so the mark sits inside the central 80% safe zone on the brand colour.
 const maskable = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><rect width="160" height="160" fill="#1a1c22"/>${placed(16, 16, 128, 'k')}</svg>`;
-await png(mark, 192, 192, 'web/public/icons/icon-192.png');
-await png(mark, 512, 512, 'web/public/icons/icon-512.png');
-await png(maskable, 512, 512, 'web/public/icons/icon-maskable-512.png');
-await png(mark, 180, 180, 'web/public/icons/apple-touch-icon.png');
-await png(small, 32, 32, 'web/public/icons/favicon-32.png');
+await png(mark, 192, 192, 'apps/web/public/icons/icon-192.png');
+await png(mark, 512, 512, 'apps/web/public/icons/icon-512.png');
+await png(maskable, 512, 512, 'apps/web/public/icons/icon-maskable-512.png');
+await png(mark, 180, 180, 'apps/web/public/icons/apple-touch-icon.png');
+await png(small, 32, 32, 'apps/web/public/icons/favicon-32.png');

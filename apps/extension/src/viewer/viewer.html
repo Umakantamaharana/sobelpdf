@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>sobelpdf</title>
+  </head>
+  <body>
+    <main id="app">
+      <div id="scroll" class="pdf-scroll" tabindex="0"></div>
+
+      <div id="loading" class="load-overlay" hidden>
+        <div class="load-progress is-indeterminate" aria-hidden="true">
+          <div class="load-progress-fill"></div>
+        </div>
+        <div class="load-pill glass" role="status" aria-live="polite">Loading PDF…</div>
+      </div>
+
+      <div id="error" class="error-banner" hidden></div>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
