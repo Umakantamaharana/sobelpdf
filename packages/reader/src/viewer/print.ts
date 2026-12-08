@@ -19,11 +19,16 @@
  * screen, where off-screen pages are blank. `installPrintGuard()` catches that:
  * the native preview shows a one-line notice instead, and when it closes the
  * full pipeline runs and reopens the print dialog with every page.
+ *
+ * Android app (`platform.files`): its WebView ignores window.print(), so the PDF
+ * itself (annotations drawn in) goes to the system print dialog: vector output,
+ * no page images to render.
  */
 
 import { PDFViewer } from './pdfViewer';
 import { AnnotationManager } from './annotations';
 import { dismiss } from '../ui/motion';
+import { platform } from '../platform';
 
 /** 150 DPI relative to pdf.js's 72 DPI base scale. */
 const PRINT_SCALE = 150 / 72;
@@ -123,6 +128,19 @@ export async function printDocument(
   const doc = pdf.getDocument();
   if (!doc) {
     toast('Open a PDF first');
+    return;
+  }
+
+  if (platform.files) {
+    printing = true;
+    try {
+      const bytes = await annot.pdfBytes();
+      if (bytes) await platform.files.print(bytes, annot.documentName());
+    } catch {
+      toast('Could not print this PDF');
+    } finally {
+      printing = false;
+    }
     return;
   }
 

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand ink, the same as capacitor.config.json backgroundColor. -->
+    <color name="splash_background">#1A1C22</color>
+</resources>

@@ -7,7 +7,9 @@
  *  - key/value storage (`local`, optional `sync`) with change events from other
  *    tabs / contexts. Same keys and value shapes everywhere (formats are frozen);
  *  - URLs of bundled assets (pdf.js cmaps and fonts);
- *  - messages to the extension's service worker (no-ops elsewhere).
+ *  - messages to the extension's service worker (no-ops elsewhere);
+ *  - native save / print of a PDF where the browser ones don't work (`files`,
+ *    the Android app: its WebView ignores <a download> blobs and window.print()).
  *
  * Extension: chrome.storage + chrome.runtime. Web: IndexedDB (no size limit
  * worth worrying about, like `unlimitedStorage`) and a BroadcastChannel so
@@ -33,6 +35,16 @@ export interface Platform {
   assetUrl(path: string): string;
   /** Send a message to the extension's service worker; resolves undefined elsewhere. */
   message<T = unknown>(msg: Record<string, unknown>): Promise<T | undefined>;
+  /** Native file actions (Android app); null where the browser's own work. */
+  files: NativeFiles | null;
+}
+
+export interface NativeFiles {
+  /** Save under Downloads. 'downloads' = saved there; 'shared' = the share sheet
+   *  opened instead (older Android). Rejects on failure. */
+  save(bytes: Uint8Array, name: string): Promise<'downloads' | 'shared'>;
+  /** Open the system print dialog for this PDF. */
+  print(bytes: Uint8Array, name: string): Promise<void>;
 }
 
 // ---- Extension ----------------------------------------------------------------
@@ -57,6 +69,7 @@ function extensionPlatform(): Platform {
     sync: chrome.storage.sync ? chromeStore(chrome.storage.sync, 'sync') : null,
     assetUrl: (p) => chrome.runtime.getURL(p),
     message: (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined),
+    files: null,
   };
 }
 
@@ -124,6 +137,49 @@ function webPlatform(): Platform {
     sync: null,
     assetUrl: (p) => new URL(p, base).href,
     message: async () => undefined,
+    files: androidFiles(),
+  };
+}
+
+// ---- Android app (apps/android MainActivity → window.SobelNative) -----------------
+
+interface AndroidBridge {
+  fileBegin(): string;
+  fileChunk(id: string, base64: string): boolean;
+  fileSave(id: string, name: string): string;
+  filePrint(id: string, title: string): boolean;
+}
+
+function androidFiles(): NativeFiles | null {
+  const bridge = (globalThis as { SobelNative?: Partial<AndroidBridge> }).SobelNative;
+  if (!bridge?.fileBegin) return null;
+  const b = bridge as AndroidBridge;
+  // A JavascriptInterface takes strings only: send the bytes as base64 in 1 MB
+  // pieces (one huge string would need several copies of the file in memory).
+  const upload = async (bytes: Uint8Array): Promise<string> => {
+    const id = b.fileBegin();
+    if (!id) throw new Error('Could not create the file');
+    const CHUNK = 1 << 20;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      const url: string = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result as string);
+        r.onerror = () => rej(r.error);
+        r.readAsDataURL(new Blob([bytes.subarray(i, i + CHUNK) as BlobPart]));
+      });
+      if (!b.fileChunk(id, url.slice(url.indexOf(',') + 1))) throw new Error('Could not write the file');
+    }
+    return id;
+  };
+  return {
+    async save(bytes, name) {
+      const where = b.fileSave(await upload(bytes), name);
+      if (where !== 'downloads' && where !== 'shared') throw new Error('Could not save the file');
+      return where;
+    },
+    async print(bytes, name) {
+      if (!b.filePrint(await upload(bytes), name)) throw new Error('Could not print');
+    },
   };
 }
 

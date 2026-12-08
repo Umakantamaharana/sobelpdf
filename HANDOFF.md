@@ -451,8 +451,8 @@ Next, in order:
 1. ~~pdf.js and Vite upgrade~~ done (pdf.js 6.5 legacy build, Vite 8, @crxjs 3; builds
    ~4× faster). pdf.js 6 needs `canvas` in `render()`, dropped
    `convertToViewportRectangle`, and decodes JBIG2 / JPEG 2000 with WASM (`wasmUrl`).
-2. Android release: icon + splash from `brand/`, release keystore (kept by the owner),
-   AAB, Play listing + data-safety form, closed test.
+2. Android release: ~~icon + splash, signing, AAB, listing text, native Download/Print~~
+   done (see "Android app"); left: upload to Play Console, screenshots, closed test.
 3. `apps/desktop` (Electron): PDF file association, open-with, auto-update; Linux built
    here, Windows/macOS in GitHub Actions (signing certificates needed).
 4. Opt-in "Sync with Google Drive": `drive.appdata` (non-sensitive scope), settings +
@@ -463,7 +463,7 @@ Next, in order:
    signatures, organise pages; replace pdf-lib.
 6. Pro: an `entitlements` module first; payments (web/desktop store + Play Billing) later.
 
-## Android app (Capacitor), phase 2 — in progress
+## Android app (Capacitor)
 
 - `apps/android/` is the Capacitor project (`capacitor.config.json`, appId `com.stirixo.sobelpdf`,
   webDir `../web/dist`). The web build is the app; `apps/web/native.ts` opens PDFs the OS hands
@@ -473,6 +473,18 @@ Next, in order:
   SDK in `~/Android/Sdk`, platform 35/36). Capacitor 9's CLI needs Node >= 24
   (`~/.local/opt/node-v24.22.3-linux-x64/bin` on PATH).
 - `npm run android:apk` builds `apps/android/android/app/build/outputs/apk/debug/app-debug.apk`.
+- `npm run android:aab` builds the signed Play bundle
+  `apps/android/android/app/build/outputs/bundle/release/app-release.aab`
+  (`npm run apk:release -w @sobelpdf/android` for an installable release APK).
+  versionName/versionCode come from `apps/android/package.json` (1.0.2 → 10002); bump it
+  for every upload.
+- **Upload key**: `~/Android/keys/sobelpdf-upload.jks` + `sobelpdf-upload.properties`
+  (passwords; chmod 600; never committed; `SOBELPDF_SIGNING` can point elsewhere). With
+  Play App Signing, Google holds the app signing key and this is only the upload key: if
+  it is lost, Play support can reset it, but **back both files up** (password manager /
+  offline copy). Without the properties file the release build is unsigned.
+- Play listing text, data-safety answers and release steps: `apps/android/store/listing.md`
+  (artwork next to it, from `brand/build.mjs`).
 - Emulator (user-local, AVD `pixel`, Android 35 x86_64): needs `/dev/kvm` access (a udev rule
   `KERNEL=="kvm", GROUP="kvm", MODE="0666"` was added by the admin). Boot it with
   `-gpu guest` (swiftshader_indirect kills the emulator as soon as a PDF renders) and run the
@@ -489,6 +501,10 @@ Next, in order:
 - Emulator screenshots with `-gpu guest` can show stale or blended frames: check state through the
   WebView's DevTools socket instead (`adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`,
   raw CDP `Runtime.evaluate`; Playwright's connectOverCDP does not work with WebView).
-- Not done yet: app icon/splash from `brand/`, release signing + AAB, Play listing,
-  touch text selection / annotation UX on a real device, COOP/COEP threads (not available
-  in the WebView; the AI voice runs single-threaded there).
+- Download saves into Downloads through MediaStore (Android 10+; the share sheet on 8–9),
+  Print opens the system print dialog with the PDF itself (verified: all pages, vector).
+  The release build is minified (R8); the `@JavascriptInterface` methods survive it
+  (default ProGuard rules), verified on the emulator.
+- Not done yet: screenshots for the listing, touch text selection / annotation UX on a
+  real device, COOP/COEP threads (not available in the WebView; the AI voice runs
+  single-threaded there).

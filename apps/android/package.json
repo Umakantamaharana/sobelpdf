@@ -5,7 +5,9 @@
   "description": "sobelpdf Android app: Capacitor shell around apps/web/dist.",
   "scripts": {
     "sync": "cap sync android",
-    "apk": "cap sync android && cd android && ./gradlew assembleDebug"
+    "apk": "cap sync android && cd android && ./gradlew assembleDebug",
+    "aab": "cap sync android && cd android && ./gradlew bundleRelease",
+    "apk:release": "cap sync android && cd android && ./gradlew assembleRelease"
   },
   "dependencies": {
     "@capacitor/app": "^9.0.2",

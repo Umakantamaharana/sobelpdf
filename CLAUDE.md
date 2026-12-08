@@ -112,9 +112,13 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
   (no-op in browsers) opens PDFs handed over by Android (Open with / Share) through
   Capacitor's `/_capacitor_content_/` route, maps the Back button, and handles the launch
   intent once per process. `MainActivity.java` turns Share into a view intent and exposes
-  `SobelNative.displayName()` / `canRead()`. Handed-over PDFs are copied into recents
-  (the content grant expires when the app closes). The Android WebView has no Web
-  Speech API: `tts.ts` installs an inert stand-in.
+  `window.SobelNative`: `displayName()` / `canRead()`, plus file save / print (the
+  WebView ignores `<a download>` blobs and `window.print()`). Shared code reaches those
+  only through `platform.files` (null in browsers): Download saves to Downloads, Print
+  sends the PDF itself (annotations drawn in, `annot.pdfBytes()`) to the system print
+  dialog. Handed-over PDFs are copied into recents (the content grant expires when the
+  app closes). The Android WebView has no Web Speech API: `tts.ts` installs an inert
+  stand-in. Launcher icons, splash and Play artwork come from `brand/build.mjs`.
 
 - **`core/schema.ts` is the single source of truth.** It defines `AppSettings`,
   `DEFAULT_SETTINGS` and `COMMANDS` (the command catalogue with default keys).

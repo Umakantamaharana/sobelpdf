@@ -7,14 +7,27 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Version comes from apps/android/package.json ("1.2.3" → versionName 1.2.3,
+// versionCode 10203), so it moves with the other package versions.
+def pkgVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def (vMajor, vMinor, vPatch) = pkgVersion.tokenize('.').collect { it.toInteger() }
+
+// Release signing (Play upload key). The keystore and its passwords live outside
+// the repo: ~/Android/keys/sobelpdf-upload.properties, or the file named by
+// SOBELPDF_SIGNING. Keys: storeFile, storePassword, keyAlias, keyPassword.
+// Without it, release builds are left unsigned.
+def signingFile = new File(System.getenv('SOBELPDF_SIGNING') ?: "${System.getProperty('user.home')}/Android/keys/sobelpdf-upload.properties")
+def signing = new Properties()
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
 android {
     namespace = "com.stirixo.sobelpdf"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.stirixo.sobelpdf"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode vMajor * 10000 + vMinor * 100 + vPatch
+        versionName pkgVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,9 +35,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (signing.getProperty('storeFile')) {
+            release {
+                storeFile file(signing.getProperty('storeFile'))
+                storePassword signing.getProperty('storePassword')
+                keyAlias signing.getProperty('keyAlias')
+                keyPassword signing.getProperty('keyPassword')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (signing.getProperty('storeFile')) signingConfig signingConfigs.release
             minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

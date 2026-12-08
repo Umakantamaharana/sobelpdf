@@ -49,8 +49,10 @@ clear the list, or turn recent files off in Settings.
 
 The same reader is available as a web app at `sobelpdf.stirixo.com/app/`. It stores
 the same data in the browser's IndexedDB storage for that site, never uploads your
-files, and loads no analytics or third-party scripts. See the full policy on the
-website.
+files, and loads no analytics or third-party scripts. The Android app is the same web
+app in a native shell: it keeps the same data in the app's private storage, asks for no
+permissions beyond internet access, and saves PDFs you download into your Downloads
+folder. See the full policy on the website.
 
 If you turn on **sync** in the extension's settings, Chrome syncs your settings through
 your own Google account, using Chrome's built-in sync. The developer has no access to

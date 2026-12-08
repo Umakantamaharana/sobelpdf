@@ -1379,29 +1379,47 @@ export class AnnotationManager {
     return `${base}${suffix}.pdf`;
   }
 
-  private saveBlob(bytes: BlobPart, name: string): void {
+  /** Save a PDF: a browser download, or the Android app's Downloads folder. */
+  private async saveBytes(bytes: Uint8Array, name: string, done: string): Promise<void> {
+    if (platform.files) {
+      try {
+        const where = await platform.files.save(bytes, name);
+        if (where === 'downloads') this.toast(`Saved to Downloads: ${name}`);
+      } catch {
+        this.toast('Could not save the PDF');
+      }
+      return;
+    }
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    link.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    this.toast(done);
   }
 
   /** Download the PDF exactly as it was opened (no annotations). */
   async downloadOriginal(): Promise<void> {
     const doc = this.pdf.getDocument();
     if (!doc) return;
-    this.saveBlob((await doc.getData()) as BlobPart, this.downloadName());
-    this.toast('Downloading PDF');
+    await this.saveBytes(await doc.getData(), this.downloadName(), 'Downloading PDF');
   }
 
   async exportPdf(): Promise<void> {
     // Nothing to bake in: a plain download of the original file.
     if (!this.annots.length) return this.downloadOriginal();
     if (settings.get<boolean>('general.confirmOnExport') && !confirm(`Download this PDF with ${this.annots.length} annotation(s)?`)) return;
-    const doc = this.pdf.getDocument();
-    if (!doc) return;
     this.toast('Preparing download…');
+    const bytes = await this.pdfBytes();
+    if (bytes) await this.saveBytes(bytes, this.downloadName(' (annotated)'), 'Downloaded with annotations ✓');
+  }
+
+  /** The open PDF with every annotation drawn into it (the original bytes when
+   *  there are none). Used by Download and by native printing. */
+  async pdfBytes(): Promise<Uint8Array | null> {
+    const doc = this.pdf.getDocument();
+    if (!doc) return null;
+    if (!this.annots.length) return doc.getData();
     const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
     const srcBytes = await doc.getData();
     const out = await PDFDocument.load(srcBytes);
@@ -1470,9 +1488,12 @@ export class AnnotationManager {
       }
     }
 
-    const result = await out.save();
-    this.saveBlob(result as BlobPart, this.downloadName(' (annotated)'));
-    this.toast('Downloaded with annotations ✓');
+    return out.save();
+  }
+
+  /** File name for printing / saving the current document. */
+  documentName(): string {
+    return this.downloadName();
   }
 }
 
