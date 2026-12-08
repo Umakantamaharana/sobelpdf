@@ -1,25 +1,30 @@
-/** popup.ts — Browser-action popup: open a URL in the reader or jump to settings.
- *  Follows the reader's light/dark theme (dark while dark mode is on). */
+/**
+ * popup.ts — Browser-action popup: a single on/off switch (`general.enabled`).
+ * On: PDFs open in sobelpdf. Off: the service worker drops its redirects and
+ * the browser's own PDF viewer opens them. Follows the reader's light/dark
+ * theme (dark while dark mode is on).
+ */
 
 import { settings } from '../core/settings';
+
+const toggle = document.getElementById('enabled') as HTMLInputElement;
+const hint = document.getElementById('hint')!;
+
+function render(): void {
+  const on = settings.get<boolean>('general.enabled') !== false;
+  toggle.checked = on;
+  hint.textContent = on
+    ? 'On — PDFs open in sobelpdf.'
+    : "Off — PDFs open in the browser's built-in viewer.";
+}
 
 void settings.init().then(() => {
   const dm = settings.get<any>('darkMode');
   document.body.classList.toggle('lumen-dark', !!dm?.enabled && dm?.mode !== 'off');
+  render();
+  settings.subscribe('general.enabled', render);
 });
 
-const urlInput = document.getElementById('url') as HTMLInputElement;
-
-document.getElementById('open')!.addEventListener('click', () => {
-  const url = urlInput.value.trim();
-  if (!url) return;
-  chrome.runtime.sendMessage({ type: 'open-in-reader', url }, () => window.close());
-});
-
-document.getElementById('settings')!.addEventListener('click', () => {
-  chrome.runtime.openOptionsPage();
-});
-
-urlInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') (document.getElementById('open') as HTMLButtonElement).click();
+toggle.addEventListener('change', () => {
+  void settings.set('general.enabled', toggle.checked).then(render);
 });

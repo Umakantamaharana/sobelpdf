@@ -2,9 +2,11 @@
  * tts.ts — Read-aloud engine with live highlighting.
  *
  * Engines:
- *  - Kokoro-82M via kokoro-js (WebGPU, WASM fallback), lazy-loaded on first use.
- *  - Native window.speechSynthesis — always-available fallback, used while the
- *    Kokoro model downloads, when the user selects it, or if Kokoro fails to load.
+ *  - Native window.speechSynthesis — the default.
+ *  - Kokoro-82M via kokoro-js (WebGPU, WASM fallback): never downloaded until
+ *    the user presses "Use Free TTS AI" (`tts.neuralEnabled`). The browser voice
+ *    reads while it downloads, and if it fails to load. On the CPU, a speed
+ *    check turns it off if it can't keep up with speech (`tts.cpuCheck`).
  *
  * Highlighting uses the CSS Custom Highlight API over the text layer (same
  * approach as search): the current sentence is tinted, and with the native
@@ -76,12 +78,14 @@ export class TtsController {
     this.pdf = pdf;
     this.toast = toast;
     this.buildBar();
-    if (settings.get<boolean>('tts.preloadModelOnStart')) void this.ensureKokoro();
+    if (this.neural() && settings.get<boolean>('tts.preloadModelOnStart')) void this.ensureKokoro();
+    // The AI-voice opt-in can also change from the Settings panel.
+    settings.subscribe('tts.neuralEnabled', () => this.syncAiButton());
     // Switching CPU/GPU in Settings reloads the model on the new device.
     settings.subscribe('tts.device', () => {
       this.forceCpu = false;
       this.resetModel();
-      if (this.state !== 'idle' && settings.get<string>('tts.engine') !== 'native') void this.ensureKokoro();
+      if (this.state !== 'idle' && this.neural()) void this.ensureKokoro();
     });
   }
 
@@ -158,7 +162,7 @@ export class TtsController {
     }
 
     // Kick off Kokoro loading in the background if that engine is selected.
-    if (settings.get<string>('tts.engine') !== 'native') void this.ensureKokoro();
+    if (this.neural()) void this.ensureKokoro();
 
     this.state = 'playing';
     this.setPlayIcon();
@@ -210,7 +214,15 @@ export class TtsController {
       if (token !== this.playToken) throw new Error('cancelled');
     }
     const useKokoro = engine !== 'native' && this.kokoro;
-    if (useKokoro) return this.speakKokoro(s, token, index);
+    if (useKokoro) {
+      try {
+        return await this.speakKokoro(s, token, index);
+      } catch (err) {
+        // The model was dropped mid-sentence (e.g. the CPU speed check turned
+        // the AI voice off): read this sentence with the browser voice instead.
+        if (token !== this.playToken || this.kokoro) throw err;
+      }
+    }
     // native (also the fallback while the model is still downloading)
     return this.speakNative(s, token);
   }
@@ -238,7 +250,9 @@ export class TtsController {
   /** How many sentences to prepare ahead (Settings → Read-aloud buffer). */
   private lookahead(): number {
     const v = settings.get<string>('tts.lookahead');
-    return v === 'off' ? 0 : Math.max(0, Math.min(8, Number(v) || 2));
+    const n = v === 'off' ? 0 : Math.max(0, Math.min(8, Number(v) || 2));
+    // A CPU that only just keeps up needs more sentences ready in advance.
+    return this.cpuFactor > 0.6 && n > 0 ? Math.max(n, 5) : n;
   }
 
   /**
@@ -282,6 +296,12 @@ export class TtsController {
   private async generateAudio(text: string, voice: string, speed: number): Promise<Blob> {
     const kokoro = this.kokoro;
     if (!kokoro) throw new Error('voice model not loaded');
+    // Timing for the CPU speed check; a clip made while another one was
+    // also being made (the worker runs them one by one) isn't a fair sample.
+    const job = { overlapped: this.synthJobs.size > 0 };
+    this.synthJobs.forEach((j) => (j.overlapped = true));
+    this.synthJobs.add(job);
+    const t0 = performance.now();
     try {
       const parts: Float32Array[] = [];
       let rate = 24000;
@@ -291,14 +311,63 @@ export class TtsController {
         if (out.gpuError || !audioLooksValid(out.audio)) throw new Error('GPU produced invalid audio');
         parts.push(out.audio);
       }
-      return new Blob([encodeWav(concatAudio(parts), rate)], { type: 'audio/wav' });
+      const audio = concatAudio(parts);
+      if (kokoro.device === 'wasm' && !job.overlapped) this.noteCpuSpeed(performance.now() - t0, audio.length / rate);
+      return new Blob([encodeWav(audio, rate)], { type: 'audio/wav' });
     } catch (err) {
       if (kokoro.device !== 'webgpu') throw err;
       console.warn('Kokoro on GPU failed; switching to CPU', err);
       await this.fallBackToCpu();
       if (!this.kokoro) throw err;
       return this.generateAudio(text, voice, speed);
+    } finally {
+      this.synthJobs.delete(job);
     }
+  }
+
+  // ---- CPU speed check ----------------------------------------------------
+  //
+  // On a slow CPU (single-threaded WASM; the page isn't cross-origin isolated)
+  // the neural voice can take longer to make a sentence than to say it, so
+  // reading stalls between sentences. Measure the real-time factor (synthesis
+  // time / audio length) on the first clips: if it can't keep up, turn the AI
+  // voice off once and remember it ('tts.cpuCheck' = 'slow'); turning it back
+  // on from the bar marks it 'keep' and the check stops. When it's close to
+  // the limit, a deeper look-ahead buffer absorbs the difference.
+
+  private synthJobs = new Set<{ overlapped: boolean }>();
+  private cpuSamples = 0;
+  private cpuTime = 0;
+  private cpuAudio = 0;
+  /** Measured synthesis time ÷ audio time on the CPU (0 = not measured yet). */
+  private cpuFactor = 0;
+
+  private noteCpuSpeed(ms: number, audioSec: number): void {
+    if (audioSec < 0.5) return;
+    this.cpuSamples++;
+    if (this.cpuSamples === 1) return; // the first clip includes warm-up
+    this.cpuTime += ms / 1000;
+    this.cpuAudio += audioSec;
+    if (this.cpuAudio < 6) return; // judge on a few seconds of speech
+    this.cpuFactor = this.cpuTime / this.cpuAudio;
+    if (this.cpuFactor > 1.15 && settings.get<string>('tts.cpuCheck') === 'pending') void this.cpuTooSlow();
+  }
+
+  private async cpuTooSlow(): Promise<void> {
+    const f = this.cpuFactor;
+    console.info(`sobelpdf: neural voice on CPU runs ${f.toFixed(2)}× slower than real time; using the browser voice`);
+    await settings.patch({ 'tts.cpuCheck': 'slow', 'tts.neuralEnabled': false });
+    this.resetModel();
+    this.syncAiButton();
+    if (this.state === 'playing') this.updateStatus();
+    this.toast('This device is too slow for the AI voice — switched to the browser voice. Click “Use Free TTS AI” to use it anyway.');
+  }
+
+  private resetCpuStats(): void {
+    this.cpuSamples = 0;
+    this.cpuTime = 0;
+    this.cpuAudio = 0;
+    this.cpuFactor = 0;
   }
 
   private fallingBack: Promise<void> | null = null;
@@ -319,6 +388,7 @@ export class TtsController {
 
   /** Unload the model (terminates its worker) and forget queued clips. */
   private resetModel(): void {
+    this.resetCpuStats();
     this.kokoro?.dispose();
     this.kokoro = null;
     this.kokoroLoading = null;
@@ -364,8 +434,44 @@ export class TtsController {
     });
   }
 
+  /** The free neural voice is used only after the user opted in ("Use Free TTS AI"). */
+  private neural(): boolean {
+    return settings.get<boolean>('tts.neuralEnabled') && settings.get<string>('tts.engine') !== 'native';
+  }
+
+  /** Opt in to (or back out of) the free neural voice. Opting in downloads it once. */
+  private async setAiVoice(on: boolean): Promise<void> {
+    if (on) {
+      const wasSlow = settings.get<string>('tts.cpuCheck') === 'slow';
+      await settings.patch({ 'tts.neuralEnabled': true, 'tts.engine': 'kokoro', ...(wasSlow ? { 'tts.cpuCheck': 'keep' } : {}) });
+      this.toast(
+        wasSlow
+          ? 'AI voice on — this device may pause between sentences'
+          : 'Downloading the free AI voice (one time)… the browser voice reads meanwhile',
+      );
+      void this.ensureKokoro();
+    } else {
+      await settings.set('tts.neuralEnabled', false);
+      if (this.state === 'idle') this.resetModel(); // free its (GPU) memory
+    }
+    this.syncAiButton();
+  }
+
+  private syncAiButton(): void {
+    const btn = this.bar?.querySelector<HTMLButtonElement>('.tts-ai');
+    if (!btn) return;
+    const on = this.neural();
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.textContent = on ? 'AI voice on' : 'Use Free TTS AI';
+    btn.title = on
+      ? 'Using the free on-device AI voice — click to switch back to the browser voice'
+      : 'Download the free on-device AI voice (one-time download, then works offline)';
+    this.populateVoices();
+  }
+
   private usingNative(): boolean {
-    return settings.get<string>('tts.engine') === 'native' || !this.kokoro;
+    return !this.neural() || !this.kokoro;
   }
 
   // ---- Kokoro loading ---------------------------------------------------
@@ -497,10 +603,7 @@ export class TtsController {
         <button class="tts-btn" data-act="stop" title="Stop" aria-label="Stop">${icon('stop-circle')}</button>
         <button class="tts-btn" data-act="slower" title="Slower ([)" aria-label="Slower">${icon('minus')}</button>
         <button class="tts-btn" data-act="faster" title="Faster (])" aria-label="Faster">${icon('plus')}</button>
-        <select class="tts-engine" title="Engine">
-          <option value="kokoro">Kokoro (neural)</option>
-          <option value="native">Browser voice</option>
-        </select>
+        <button class="tts-ai" type="button" aria-pressed="false">Use Free TTS AI</button>
         <select class="tts-voice" title="Voice"></select>
         <span class="tts-status"></span>
         <button class="tts-btn tts-close" data-act="close" title="Close read-aloud (Esc)" aria-label="Close read-aloud">${icon('x')}</button>
@@ -522,13 +625,9 @@ export class TtsController {
       }),
     );
 
-    const engineSel = this.bar.querySelector('.tts-engine') as HTMLSelectElement;
-    engineSel.value = settings.get<string>('tts.engine') === 'native' ? 'native' : 'kokoro';
-    engineSel.addEventListener('change', async () => {
-      await settings.set('tts.engine', engineSel.value);
-      this.populateVoices();
-      if (engineSel.value !== 'native') void this.ensureKokoro();
-    });
+    const aiBtn = this.bar.querySelector('.tts-ai') as HTMLButtonElement;
+    aiBtn.addEventListener('click', () => void this.setAiVoice(!this.neural()));
+    this.syncAiButton();
 
     const voiceSel = this.bar.querySelector('.tts-voice') as HTMLSelectElement;
     voiceSel.addEventListener('change', () => settings.set('tts.voice', voiceSel.value));
@@ -539,7 +638,7 @@ export class TtsController {
   private populateVoices(): void {
     const voiceSel = this.bar.querySelector('.tts-voice') as HTMLSelectElement;
     if (!voiceSel) return;
-    const native = settings.get<string>('tts.engine') === 'native';
+    const native = !this.neural();
     const list: [string, string][] = native
       ? speechSynthesis.getVoices().map((v) => [v.name, `${v.name} (${v.lang})`])
       : (KOKORO_VOICES as readonly (readonly [string, string])[]).map((v) => [v[0], v[1]]);

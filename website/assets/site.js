@@ -1,5 +1,6 @@
 /**
- * site.js — the only script on sobelpdf.stirixo.com. No trackers, no cookies, no CDN.
+ * site.js — the site's own script (theme, menu, links). It sets no cookies itself and loads nothing from a CDN; site analytics
+ *   come only from the Google Tag Manager snippet in each page's <head>.
  *
  * ▶ Edit SITE below when links change (Web Store URL after approval, sponsor pages).
  *   Anything left empty is hidden or falls back gracefully, so the site never shows a
@@ -7,7 +8,7 @@
  */
 const SITE = {
   // Chrome Web Store listing, e.g. 'https://chromewebstore.google.com/detail/sobelpdf/<id>'
-  storeUrl: '',
+  storeUrl: 'https://chromewebstore.google.com/detail/sobelpdf/bagbnlcfddpjngkpmbhbmbfmpfoindnl',
   // Optional direct download of the packaged extension (for "Load unpacked"), e.g.
   // '/downloads/sobelpdf-1.0.0.zip'. Leave empty to hide the manual-install option.
   zipUrl: '',
@@ -63,7 +64,7 @@ $$('[data-store-link]').forEach((a) => {
     a.rel = 'noopener';
   } else {
     // Not on the store yet: point at the install section and say so.
-    a.href = 'index.html#install';
+    a.href = '/#install';
     const label = a.querySelector('[data-label]');
     if (label && a.dataset.pendingLabel) label.textContent = a.dataset.pendingLabel;
   }

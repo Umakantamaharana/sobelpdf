@@ -1,8 +1,8 @@
 /**
  * settingsView.ts — The settings UI, mountable anywhere.
  *
- * Used twice: inside the reader as a left slide-in panel (ui/settingsDrawer.ts)
- * and as the extension's Options page (ui/settings.ts). Controls come from a
+ * Shown inside the reader as a left slide-in panel (ui/settingsDrawer.ts);
+ * there is no separate Options page. Controls come from a
  * declarative descriptor bound to dot-paths in the SettingsManager, plus a
  * keymap editor with live conflict detection. Every control writes straight
  * to settings, which fans out to all open contexts via chrome.storage.onChanged;
@@ -63,7 +63,6 @@ const SECTIONS: Section[] = [
       { kind: 'toggle', path: 'darkMode.enabled', label: 'Enable dark / invert mode' },
       { kind: 'select', path: 'darkMode.mode', label: 'Mode', options: [
         { value: 'smart-invert', label: 'Smart invert' },
-        { value: 'custom-colors', label: 'Custom colors' },
         { value: 'off', label: 'Off' },
       ] },
       { kind: 'toggle', path: 'darkMode.smartImageProtection', label: 'Protect images from inversion' },
@@ -91,10 +90,7 @@ const SECTIONS: Section[] = [
   {
     title: 'Text-to-Speech',
     controls: [
-      { kind: 'select', path: 'tts.engine', label: 'Engine', options: [
-        { value: 'kokoro', label: 'Kokoro-82M (best quality)' },
-        { value: 'native', label: 'Browser voices' },
-      ] },
+      { kind: 'toggle', path: 'tts.neuralEnabled', label: 'Use Free TTS AI (on-device voice, one-time download)' },
       { kind: 'slider', path: 'tts.speed', label: 'Speed', min: 0.5, max: 2, step: 0.1 },
       { kind: 'select', path: 'tts.highlightGranularity', label: 'Highlight while reading', options: [
         { value: 'word', label: 'Word' },
@@ -136,8 +132,8 @@ const SECTIONS: Section[] = [
       { kind: 'toggle', path: 'ui.toolbarItems.annotate', label: 'Toolbar: annotate' },
       { kind: 'toggle', path: 'ui.toolbarItems.night', label: 'Toolbar: night mode' },
       { kind: 'toggle', path: 'ui.toolbarItems.read', label: 'Toolbar: read aloud' },
-      { kind: 'toggle', path: 'ui.toolbarItems.find', label: 'Toolbar: find' },
-      { kind: 'toggle', path: 'ui.toolbarItems.save', label: 'Toolbar: save' },
+      { kind: 'toggle', path: 'ui.toolbarItems.find', label: 'Toolbar: search (find)' },
+      { kind: 'toggle', path: 'ui.toolbarItems.save', label: 'Toolbar: download' },
       { kind: 'toggle', path: 'ui.toolbarItems.fullscreen', label: 'Toolbar: full screen' },
       { kind: 'toggle', path: 'ui.toolbarItems.palette', label: 'Toolbar: command palette' },
       { kind: 'toggle', path: 'ui.toolbarItems.settings', label: 'Toolbar: settings' },

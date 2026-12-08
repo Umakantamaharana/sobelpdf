@@ -25,6 +25,22 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope;
 let tts: any = null;
 let gpuError = false;
 
+// ONNX Runtime prints informational warnings from its C++ core (e.g.
+// "VerifyEachNodeIsAssignedToAnEp: Some nodes were not assigned to the
+// preferred execution providers" — expected on WebGPU, where shape ops run on
+// the CPU). kokoro-js gives no way to pass session log options, so drop only
+// ORT's *warning*-level lines ("[W:onnxruntime…"); its errors still pass.
+// Same for transformers.js's download notice when Hugging Face's CDN sends no
+// Content-Length ("Unable to determine content-length… expand buffer").
+const NOISE = /\[W:onnxruntime:|Unable to determine content-length from response headers/;
+for (const level of ['warn', 'error', 'log'] as const) {
+  const original = console[level].bind(console);
+  console[level] = (...args: unknown[]) => {
+    if (typeof args[0] === 'string' && NOISE.test(args[0])) return;
+    original(...args);
+  };
+}
+
 async function configureOrt(): Promise<void> {
   const tf: any = await import('@huggingface/transformers');
   const wasm = tf?.env?.backends?.onnx?.wasm;

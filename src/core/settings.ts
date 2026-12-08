@@ -5,7 +5,7 @@
  *  - Load/persist AppSettings to chrome.storage (local by default; sync optional).
  *  - Deep-merge stored data over DEFAULT_SETTINGS so new fields back-fill on upgrade.
  *  - Run schema migrations when SCHEMA_VERSION bumps.
- *  - Notify subscribers (toolbar, viewer, options page) on any change,
+ *  - Notify subscribers (toolbar, viewer, popup, service worker) on any change,
  *    including cross-context changes via chrome.storage.onChanged.
  *  - Provide typed dot-path get/set, reset, and JSON import/export.
  *
@@ -60,7 +60,18 @@ function setPath(obj: any, path: string, value: unknown): void {
  * Example for a future v2:
  *   migrations[1] = (s) => { s.tts.voice ??= 'af_bella'; return s; };
  */
-const migrations: Record<number, Migration> = {};
+const migrations: Record<number, Migration> = {
+  // v1 → v2: the "Custom colors" dark mode was removed; fall back to Smart invert.
+  1: (s) => {
+    if (s?.darkMode?.mode === 'custom-colors') s.darkMode.mode = 'smart-invert';
+    return s;
+  },
+  // v2 → v3: the Find (search) button is shown on the toolbar by default.
+  2: (s) => {
+    if (s?.ui?.toolbarItems) s.ui.toolbarItems.find = true;
+    return s;
+  },
+};
 
 export class SettingsManager {
   private state: AppSettings = clone(DEFAULT_SETTINGS);

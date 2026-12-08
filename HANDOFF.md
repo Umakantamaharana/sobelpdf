@@ -1,7 +1,7 @@
 # HANDOFF.md
 
 Current status, recent work, open issues and release steps for **sobelpdf**.
-Last updated **27 November 2026** · version **1.0.0**.
+Last updated **8 December 2026** · version **1.0.2**.
 
 ---
 
@@ -87,11 +87,109 @@ Last updated **27 November 2026** · version **1.0.0**.
   Edge-style fit toggle (`view.toggleFit`: width ⇄ page); night-mode on/off + settings
   joined in one pill.
 - Settings open as a left slide-in panel in the reader (`ui/settingsDrawer.ts`), sharing
-  `ui/settingsView.ts` with the Options page. The keymap editor pauses the reader's
+  `ui/settingsView.ts` (the Options page was removed in 1.0.2). The keymap editor pauses the reader's
   shortcuts while recording (`body.capturing-keys`).
 - Hover glitch: at rest the dock now has no 3D transform or perspective. They exist only
   while a face rolls (`dock.pulse()`), because backdrop-filter in a 3D context flickers in
   Chrome.
+
+**1.0.2: loading, large documents, print**
+
+- Pages honour their own `/Rotate`. pdf.js's `rotation` option *replaces* it, so scanned
+  pages stored rotated used to show sideways and short. Annotation overlays and region
+  maths use `pdf.pageRotation(n)`; stored annotation coordinates are unchanged.
+- Large PDFs: page boxes come from page 1's size, and real sizes stream in during idle
+  time (`scanPageSizes`). Renders go through a priority queue (2 in flight, nearest
+  first, pages scrolled past are dropped). Text layers are re-fitted with
+  `TextLayer.update()` on zoom instead of being rebuilt. Thumbnails reuse page canvases
+  and wait for the view to go idle. Fit uses the widest/tallest page, as Chrome does.
+- Dark-mode image protection copies image regions from the unfiltered page canvas into
+  small unfiltered canvases. Images are always the original pixels and switch instantly
+  (no backdrop-filter, no fade). Dark pages have a hairline edge.
+- Print renders page by page into one scratch canvas → PNG blob → `<img>` (bounded
+  memory), with a progress panel (i / n, Cancel, Esc). Screen rendering pauses meanwhile.
+- Challenge sites (ResearchGate, ScienceDirect): if the reader gets HTML or a 403, it
+  opens the original URL once. A per-tab DNR session ALLOW rule lets the site's check
+  run, and the first real PDF response comes back to the reader. Hosts that needed this
+  load natively first for the rest of the session. There is a loop guard (one hand-back
+  per tab), after which the PDF stays in Chrome's viewer.
+- The reader's own PDF fetch now carries the Referer a browser navigation would send
+  (`prepare-fetch`, a per-tab DNR modifyHeaders session rule; it also drops the
+  `chrome-extension://` Origin). The Referer is the viewer's `document.referrer`, else
+  ScienceDirect's base64 `rh`/`tsoh` host, else the file's origin. Without it,
+  `pdf.sciencedirectassets.com` returns an HTML error page, which shows as "Invalid PDF
+  structure". If the fetch still fails after the site check, the PDF opens in Chrome's
+  viewer instead of an error banner.
+- `file://` (OneDrive on Windows): one retry after 1.5 s, then a specific message: no
+  file access (button to the extension page), or file unreadable (Retry / Choose file…).
+
+**1.0.2, second pass (user feedback)**
+
+- **Popup is just an on/off switch** (`general.enabled`, back-fills to on). Off: the
+  service worker removes its DNR redirects and ignores PDF responses, so Chrome's viewer
+  opens PDFs. The context menu and Alt+Shift+P still open the reader on request.
+- **Options page removed** (`options_ui`, `ui/settings.html/.ts/.css`); settings live only
+  in the in-reader panel.
+- **Read aloud defaults to the browser voice.** The model downloads only after the user
+  presses **Use Free TTS AI** on the bar (`tts.neuralEnabled`, default false); pressing it
+  again switches back and frees the model. This replaces the engine dropdown.
+- **"Custom colors" dark mode removed.** Settings schema v2; migration `1 → 2` maps
+  `custom-colors` to `smart-invert`.
+- **Print:** Chrome's own Print (⋮ menu) used to print the live screen, where off-screen
+  pages are blank. That was the "content missing" bug. `installPrintGuard` now shows a
+  notice in that preview, then runs the full pipeline and reopens the dialog. Page images
+  are JPEG (q 0.92) instead of PNG, because Chrome embeds JPEG as-is: print layout took
+  4.3 s instead of 21.8 s for 546 pages.
+- **Speed:** annotation overlays are created only for annotated or rendered pages (not
+  all N at load); `getPageSize` reads the size table; the image-protection copies use
+  `createImageBitmap` (no synchronous GPU read-back).
+- Measured with a Playwright harness (headless Chromium, the unpacked extension) against
+  v1.0.1. Fling through 300 pages: 304 frames vs 67, and 58 ms of long tasks vs 4.6 s.
+  First paint is unchanged (~300 ms for 546 pages).
+
+**1.0.2, third pass (user feedback)**
+
+- **The switch acts on open tabs.** Off: each reader tab subscribes to
+  `general.enabled` and sends `switch-to-native` with `url#page=N`. The service worker
+  removes its redirect rules first, then loads the URL in that tab. A short
+  `switchedOffAt` window makes `readerEnabled()` say "off" before the worker's own
+  settings copy catches up, so the content-type listener can't bounce the tab back.
+  Blob / dropped files can't be reopened natively and just show a toast. On:
+  `reopenNativePdfTabs()` moves tabs whose URL path ends in `.pdf` back to the reader.
+- **CPU speed check for the AI voice.** `generateAudio` times each clip made on
+  `wasm` that didn't overlap another synthesis. Skip the first clip (warm-up), then judge
+  on 6 s or more of audio. If synthesis time ÷ audio time is above 1.15 and
+  `tts.cpuCheck` is `pending`, it sets `cpuCheck: 'slow'`, turns `tts.neuralEnabled`
+  off, frees the model and reads on with the browser voice (the current sentence falls
+  back too). Pressing **Use Free TTS AI** after that sets `cpuCheck: 'keep'` and the
+  check stops. A factor above 0.6 raises the look-ahead to 5 sentences. New field
+  `tts.cpuCheck` back-fills, so no migration.
+- **Images can be resized and cropped.** A stamp is now a frame (`.annot-stamp`) holding
+  the image, a corner handle (aspect locked, Shift frees it) and a Crop / Delete bar.
+  These show while it's selected in annotation mode, and Delete / Backspace also
+  removes it. Crop is a dialog; applying it re-encodes the kept region (PNG, or JPEG
+  0.92 for JPEG sources) and shrinks the box to match, so the stored format, export and
+  print are unchanged. Move, resize and crop are one undo step each (`UndoOp` kind
+  `edit`, in memory only).
+- Website (`sobelpdf-chrome-extension/`, mirrored to `website/`): features, guide,
+  FAQ, changelog 1.0.1 and 1.0.2, privacy (opt-in voice, Referer, `webRequest`,
+  session host list), and an "Android app coming soon on Google Play" section.
+
+**1.0.2, fourth pass (user feedback)**
+
+- **Dark-mode flicker on fast scroll fixed.** Evicting a page zeroed its visible
+  `alpha:false` canvas. Chrome paints such a canvas opaque black, and the invert filter
+  turned that into a light-grey page for a frame or two. `releasePage` now swaps in a
+  blank, context-less canvas (transparent, so the dark page background shows). Measured
+  with CDP screencast frames while flinging through 546 pages: 63 of 301 frames had a
+  light page before, none after.
+- **Download button** (toolbar key stays `save`): `file.download` opens a two-item menu
+  (with annotations = `annot.export` / without = `file.downloadOriginal`) when the
+  document has annotations, and otherwise downloads the original directly. `annot.export`
+  with no annotations also downloads the original. Files are named after the document
+  (`name.pdf`, `name (annotated).pdf`). New commands are appended to `COMMANDS`.
+- **Search button** on the toolbar by default (`ui.toolbarItems.find`). Settings schema
+  v3; migration `2 → 3` turns it on for existing users.
 
 ---
 
@@ -102,11 +200,13 @@ Last updated **27 November 2026** · version **1.0.0**.
 2. **Voice worker is new.** If it fails to start, the reader falls back to the browser
    voice. Check the console for "Kokoro failed to load" and the reason.
 3. **CPU voice is single-threaded.** Multi-threaded WASM would need cross-origin
-   isolation (COOP/COEP in the manifest). That could affect loading cross-site PDFs and
-   needs testing before enabling.
+   isolation (COOP/COEP in the manifest). That could affect loading cross-site PDFs, and
+   ORT's thread workers may clash with the CSP, so it needs testing before enabling.
+   Slow CPUs are now detected and fall back to the browser voice (`tts.cpuCheck`). The
+   check's threshold (1.15) is untested on real slow hardware; the model can't be
+   downloaded in the headless test browser.
 4. **Clean reading is rule-based.** Removing an equation can leave a sentence that reads
    oddly ("showed that works"). The planned fix is AI rephrasing (see the roadmap).
-5. **Custom-colors dark mode** is basic. Smart invert is the recommended and default mode.
 6. **Bookmarks** are not implemented. The placeholder command was removed; add it back
    (appended to `COMMANDS`) when the feature lands.
 7. **Highlights on rotated pages** paint above the text (the rotation wrapper forms a
@@ -141,7 +241,7 @@ Change them only with a migration.
 | What | Where | Rule |
 |---|---|---|
 | Settings storage key `sobelpdf.settings` | `core/settings.ts` | Never rename. |
-| Settings shape | `core/schema.ts` (`SCHEMA_VERSION = 1`) | Additive fields back-fill automatically. Renames, removals and type changes need `migrations[n]` + a `SCHEMA_VERSION` bump. |
+| Settings shape | `core/schema.ts` (`SCHEMA_VERSION = 3`) | Additive fields back-fill automatically. Renames, removals and type changes need `migrations[n]` + a `SCHEMA_VERSION` bump. |
 | Annotation key `sobelpdf.annotations.<fingerprint>` → `{ version, annots }` | `viewer/annotations.ts` (`ANNOT_FORMAT_VERSION = 1`) | Bump the version and migrate in `load()` for any shape change. |
 | View-state key `sobelpdf.view.<fingerprint>` → `{ page, fit, scale }` | `viewer/viewer.ts` | Additive only. |
 | `ui.toolbarPosition` values (`bottom`, `left`) and `ui.toolbarItems` keys | `schema.ts` | Add new items/positions; don't rename existing ones. |
@@ -163,7 +263,19 @@ be renamed at any time.
    Fit toggle, Full screen, Save. Open Settings (`Ctrl+,`): the panel slides in, changes
    apply live, Esc closes it.
 4. Click a link on a contents page or a cross-reference.
-5. `Shift+D` dark mode: cross-fade, photos stay positive, thumbnails go dark.
+5. `Shift+D` dark mode: cross-fade, photos stay positive (instantly, no fade), thumbnails
+   go dark. Turn image protection off: photos invert immediately.
+5a. A 300+ page PDF: fast first page, smooth scrolling (End/Home, scrollbar drag), zoom.
+   Print it: the counter advances on every page, and Cancel / Esc works.
+5b. A ResearchGate or ScienceDirect PDF: the site check shows, then sobelpdf opens it.
+5c. Popup switch off → open reader tabs move to Chrome's viewer at the same page, and
+   new .pdf links open there; on → those tabs come back to sobelpdf.
+5d. Chrome menu → Print: the preview shows the notice; close it and the full print
+   dialog reopens. Read aloud: browser voice; "Use Free TTS AI" starts the download.
+   On a slow machine (or Settings → Voice runs on: CPU), check that a too-slow voice
+   switches back with a toast and the button re-enables it.
+5e. Image stamp (`Shift+M`): place it, drag the corner (aspect kept, Shift stretches),
+   Crop → drag edges → Crop, Ctrl+Z / Ctrl+Y, Delete. Export and print show the result.
 6. Annotate (`a`): multi-line highlight (single layer), text box (type, drag, change
    font), sticky note, palette colours, erase this page, then Ctrl+Z.
 7. `Ctrl+S` export and check the annotations in the exported PDF.
@@ -182,7 +294,7 @@ be renamed at any time.
 # bump "version" in BOTH manifest.json and package.json for every new upload
 npm install --onnxruntime-node-install-cuda=skip
 npm run build
-cd dist && zip -r ../sobelpdf-v1.0.0.zip . && cd ..
+cd dist && zip -r ../sobelpdf-v1.0.2.zip . && cd ..
 ```
 
 Load `dist/` unpacked once more and run the smoke test before uploading.
@@ -198,7 +310,7 @@ Load `dist/` unpacked once more and run the smoke test before uploading.
 
 **Upload**
 
-1. Click **New item** and upload `sobelpdf-v1.0.0.zip`.
+1. Click **New item** and upload `sobelpdf-v1.0.2.zip`.
 
 **Store listing**
 

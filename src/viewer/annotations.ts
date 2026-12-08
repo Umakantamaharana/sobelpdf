@@ -3,7 +3,7 @@
  *
  * Tools: text highlight / underline / strikethrough (from the text layer
  * selection), freehand pen, rectangle, and arrow. Sticky notes, text boxes,
- * stamps, and pdf-lib export are wired in the next sub-step.
+ * images ("stamps": select, move, resize, crop) and pdf-lib export.
  *
  * Coordinate model (scale-independent, so annotations survive zoom with no
  * re-render): text marks store page-relative fractions [0..1]; vector strokes
@@ -16,6 +16,7 @@
  */
 
 import { dismiss } from '../ui/motion';
+import { icon } from '../ui/icons';
 import type { FontFamily } from '../core/schema';
 
 /** Version of the saved annotation format (bump + migrate in load() on change). */
@@ -53,7 +54,13 @@ type Annot =
 
 interface Overlay { rot: HTMLDivElement; hl: HTMLDivElement; svg: SVGSVGElement; dom: HTMLDivElement; pageW: number; pageH: number }
 
-type UndoOp = { kind: 'add'; annots: Annot[] } | { kind: 'del'; annots: Annot[] };
+type StampAnnot = Extract<Annot, { type: 'stamp' }>;
+type StampState = { box: Box; dataUrl: string };
+type UndoOp =
+  | { kind: 'add'; annots: Annot[] }
+  | { kind: 'del'; annots: Annot[] }
+  /** An image moved, resized or cropped in place (same object, new geometry). */
+  | { kind: 'edit'; annot: StampAnnot; before: StampState; after: StampState };
 
 export class AnnotationManager {
   private pdf: PDFViewer;
@@ -80,6 +87,14 @@ export class AnnotationManager {
     this.pdf = pdf;
     this.toast = toast;
     this.tool = settings.get<AnnotTool>('annotation.defaultTool') as AnnotTool;
+
+    // A click anywhere but on the selected image deselects it.
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.selectedStamp) return;
+      const t = e.target as Element | null;
+      if (t?.closest?.(`.annot-stamp[data-id="${this.selectedStamp}"], .stamp-crop`)) return;
+      this.selectStamp(null);
+    }, true);
 
     // Re-attach overlays whenever a page (re)renders (e.g. after a layout change).
     this.pdf.onPageRendered((pageNum) => void this.renderPage(pageNum));
@@ -125,7 +140,12 @@ export class AnnotationManager {
     // Stored as { version, annots } so the format can evolve with a migration.
     this.annots = Array.isArray(data?.annots) ? data.annots : [];
     this.idSeq = this.annots.reduce((max, a) => Math.max(max, Number(a.id.split('-')[1]) || 0), 0);
-    for (let p = 1; p <= this.pdf.state.pageCount; p++) void this.renderPage(p);
+    // Overlays for pages with annotations now; every other page gets its
+    // overlay when it renders (onPageRendered) — not N overlays up front.
+    const pages = new Set(this.annots.map((a) => a.page));
+    for (let p = 1; p <= this.pdf.state.pageCount; p++) {
+      if (pages.has(p) || this.pdf.getPageCanvas(p)) void this.renderPage(p);
+    }
   }
 
   // ---- Mode & tool ------------------------------------------------------
@@ -230,7 +250,7 @@ export class AnnotationManager {
   private async renderPage(pageNum: number): Promise<void> {
     const ov = await this.ensureOverlay(pageNum);
     if (!ov) return;
-    ov.rot.dataset.rot = String(this.pdf.state.rotation); // keep aligned with the canvas
+    ov.rot.dataset.rot = String(this.pdf.pageRotation(pageNum)); // keep aligned with the canvas (incl. the page's /Rotate)
     ov.hl.replaceChildren();
     ov.svg.replaceChildren();
     ov.dom.replaceChildren();
@@ -469,17 +489,273 @@ export class AnnotationManager {
       this.wireTextbox(t, a);
       ov.dom.appendChild(t);
     } else if (a.type === 'stamp') {
-      const img = document.createElement('img');
-      img.className = 'annot-stamp';
-      img.dataset.id = a.id;
-      img.src = a.dataUrl;
-      img.style.left = `${(a.box.x / ov.pageW) * 100}%`;
-      img.style.top = `${(a.box.y / ov.pageH) * 100}%`;
-      img.style.width = `${(a.box.w / ov.pageW) * 100}%`;
-      img.draggable = false;
-      this.makeDraggable(img, a.page, (pt) => { (a as any).box = { ...a.box, x: pt.x, y: pt.y }; this.scheduleSave(); });
-      ov.dom.appendChild(img);
+      ov.dom.appendChild(this.stampEl(a, ov));
     }
+  }
+
+  // ---- Images (stamps): select, move, resize, crop ----------------------
+  //
+  // An image is a frame (.annot-stamp) holding the picture, a corner handle
+  // and a small toolbar (Crop / Delete) that show while it's selected in
+  // annotation mode. Resizing keeps the aspect ratio (Shift: free). Cropping
+  // is applied to the stored image itself (a new data URL, box shrunk to
+  // match), so the saved format, export and print are unchanged. Every move,
+  // resize and crop is one undo step.
+
+  private selectedStamp: string | null = null;
+
+  private stampEl(a: StampAnnot, ov: Overlay): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'annot-stamp';
+    wrap.dataset.id = a.id;
+    wrap.tabIndex = -1;
+    wrap.classList.toggle('is-selected', this.selectedStamp === a.id);
+    this.placeStamp(wrap, a, ov);
+
+    const img = document.createElement('img');
+    img.src = a.dataUrl;
+    img.alt = '';
+    img.draggable = false;
+
+    const handle = document.createElement('div');
+    handle.className = 'annot-stamp-handle';
+    handle.title = 'Drag to resize (hold Shift to stretch)';
+
+    const tools = document.createElement('div');
+    tools.className = 'annot-stamp-tools';
+    tools.innerHTML =
+      `<button type="button" data-act="crop" title="Crop image">${icon('crop')}</button>` +
+      `<button type="button" data-act="delete" title="Delete image">${icon('trash')}</button>`;
+    tools.addEventListener('pointerdown', (e) => e.stopPropagation());
+    tools.addEventListener('click', (e) => {
+      const act = (e.target as Element).closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act === 'crop') this.openCropEditor(a);
+      else if (act === 'delete') this.deleteStamp(a);
+    });
+
+    wrap.append(img, handle, tools);
+
+    // Select on press; a drag that follows moves it (one undo step).
+    wrap.addEventListener('pointerdown', (e) => {
+      if (!this.active || e.button !== 0 || this.tool === 'eraser') return;
+      this.selectStamp(a.id);
+      wrap.focus({ preventScroll: true });
+      this.trackStampEdit(a);
+    }, true);
+    this.makeDraggable(wrap, a.page, (pt) => {
+      a.box = { ...a.box, x: pt.x, y: pt.y };
+      this.scheduleSave();
+    });
+
+    handle.addEventListener('pointerdown', (e) => {
+      if (!this.active || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.selectStamp(a.id);
+      this.trackStampEdit(a);
+      const start = this.clientToPt(ov, a.page, e.clientX, e.clientY);
+      const b0 = { ...a.box };
+      const aspect = b0.w / b0.h || 1;
+      const onPm = (ev: PointerEvent) => {
+        const p = this.clientToPt(ov, a.page, ev.clientX, ev.clientY);
+        const w = Math.max(12, b0.w + (p.x - start.x));
+        const h = ev.shiftKey ? Math.max(12, b0.h + (p.y - start.y)) : w / aspect;
+        a.box = { ...a.box, w, h };
+        this.placeStamp(wrap, a, ov);
+      };
+      const onPu = () => {
+        window.removeEventListener('pointermove', onPm, true);
+        window.removeEventListener('pointerup', onPu, true);
+        this.scheduleSave();
+      };
+      window.addEventListener('pointermove', onPm, true);
+      window.addEventListener('pointerup', onPu, true);
+    });
+
+    wrap.addEventListener('keydown', (e) => {
+      if (!this.active || this.selectedStamp !== a.id) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.deleteStamp(a);
+      }
+    });
+    return wrap;
+  }
+
+  private placeStamp(el: HTMLElement, a: StampAnnot, ov: Overlay): void {
+    el.style.left = `${(a.box.x / ov.pageW) * 100}%`;
+    el.style.top = `${(a.box.y / ov.pageH) * 100}%`;
+    el.style.width = `${(a.box.w / ov.pageW) * 100}%`;
+    el.style.height = `${(a.box.h / ov.pageH) * 100}%`;
+  }
+
+  private selectStamp(id: string | null): void {
+    if (this.selectedStamp === id) return;
+    this.selectedStamp = id;
+    document.querySelectorAll('.annot-stamp').forEach((el) =>
+      el.classList.toggle('is-selected', !!id && (el as HTMLElement).dataset.id === id),
+    );
+  }
+
+  /** Snapshot an image before a gesture; on release, record one undo step if it changed. */
+  private trackStampEdit(a: StampAnnot): void {
+    const before: StampState = { box: { ...a.box }, dataUrl: a.dataUrl };
+    const onUp = () => {
+      window.removeEventListener('pointerup', onUp, true);
+      const b = a.box, o = before.box;
+      if (b.x === o.x && b.y === o.y && b.w === o.w && b.h === o.h) return;
+      this.pushStampEdit(a, before);
+    };
+    window.addEventListener('pointerup', onUp, true);
+  }
+
+  private pushStampEdit(a: StampAnnot, before: StampState): void {
+    this.undoStack.push({ kind: 'edit', annot: a, before, after: { box: { ...a.box }, dataUrl: a.dataUrl } });
+    this.redoStack = [];
+  }
+
+  private deleteStamp(a: StampAnnot): void {
+    this.selectStamp(null);
+    this.annots = this.annots.filter((x) => x !== a);
+    this.undoStack.push({ kind: 'del', annots: [a] });
+    this.redoStack = [];
+    this.scheduleSave();
+    void this.renderPage(a.page);
+    this.toast('Image deleted — Ctrl+Z to undo');
+  }
+
+  /**
+   * Crop dialog: the image with a crop frame (drag inside to move it, drag a
+   * corner or edge to resize). Apply re-encodes just the kept part and
+   * shrinks the box to match, so the visible part stays where it was.
+   */
+  private openCropEditor(a: StampAnnot): void {
+    dismiss(document.querySelector('.stamp-crop:not(.is-leaving)'));
+    const root = document.createElement('div');
+    root.className = 'stamp-crop';
+    root.innerHTML = `
+      <div class="stamp-crop-panel" role="dialog" aria-label="Crop image">
+        <div class="stamp-crop-stage"><img alt="" draggable="false"><div class="stamp-crop-shade"></div><div class="stamp-crop-rect">
+          <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i>
+          <i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i>
+        </div></div>
+        <div class="stamp-crop-actions">
+          <button type="button" data-act="reset">Reset</button>
+          <span></span>
+          <button type="button" data-act="cancel">Cancel</button>
+          <button type="button" data-act="apply" class="is-primary">Crop</button>
+        </div>
+      </div>`;
+    const stage = root.querySelector<HTMLElement>('.stamp-crop-stage')!;
+    const img = root.querySelector('img')!;
+    const rectEl = root.querySelector<HTMLElement>('.stamp-crop-rect')!;
+    const shade = root.querySelector<HTMLElement>('.stamp-crop-shade')!;
+    img.src = a.dataUrl;
+    // Show the image as large as fits (small logos/signatures included).
+    void img.decode().then(() => {
+      const k = Math.min(640 / img.naturalWidth, (innerHeight * 0.62) / img.naturalHeight, (innerWidth - 80) / img.naturalWidth);
+      img.style.width = `${Math.round(img.naturalWidth * k)}px`;
+      img.style.height = `${Math.round(img.naturalHeight * k)}px`;
+    }).catch(() => {});
+    // Crop frame in fractions of the image.
+    let r = { x: 0, y: 0, w: 1, h: 1 };
+    const MIN = 0.04;
+    const draw = () => {
+      rectEl.style.left = `${r.x * 100}%`;
+      rectEl.style.top = `${r.y * 100}%`;
+      rectEl.style.width = `${r.w * 100}%`;
+      rectEl.style.height = `${r.h * 100}%`;
+      // Dim everything outside the frame (a hole cut with even-odd fill).
+      const x1 = `${r.x * 100}%`, y1 = `${r.y * 100}%`, x2 = `${(r.x + r.w) * 100}%`, y2 = `${(r.y + r.h) * 100}%`;
+      shade.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${x1} ${y1}, ${x2} ${y1}, ${x2} ${y2}, ${x1} ${y2}, ${x1} ${y1})`;
+    };
+    draw();
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const h = (e.target as HTMLElement).dataset.h ?? (rectEl.contains(e.target as Node) ? 'move' : null);
+      if (!h) return;
+      const box = stage.getBoundingClientRect();
+      const r0 = { ...r };
+      const sx = e.clientX, sy = e.clientY;
+      stage.setPointerCapture(e.pointerId);
+      const onPm = (ev: PointerEvent) => {
+        const dx = (ev.clientX - sx) / box.width, dy = (ev.clientY - sy) / box.height;
+        let { x, y, w, h: hh } = r0;
+        if (h === 'move') {
+          x = Math.min(1 - w, Math.max(0, x + dx));
+          y = Math.min(1 - hh, Math.max(0, y + dy));
+        } else {
+          if (h.includes('w')) { const nx = Math.min(x + w - MIN, Math.max(0, x + dx)); w += x - nx; x = nx; }
+          if (h.includes('e')) w = Math.min(1 - x, Math.max(MIN, w + dx));
+          if (h.includes('n')) { const ny = Math.min(y + hh - MIN, Math.max(0, y + dy)); hh += y - ny; y = ny; }
+          if (h.includes('s')) hh = Math.min(1 - y, Math.max(MIN, hh + dy));
+        }
+        r = { x, y, w, h: hh };
+        draw();
+      };
+      const onPu = () => {
+        stage.removeEventListener('pointermove', onPm);
+        stage.removeEventListener('pointerup', onPu);
+        stage.removeEventListener('pointercancel', onPu);
+      };
+      stage.addEventListener('pointermove', onPm);
+      stage.addEventListener('pointerup', onPu);
+      stage.addEventListener('pointercancel', onPu);
+    });
+
+    const close = () => {
+      window.removeEventListener('keydown', onKey, true);
+      dismiss(root);
+    };
+    const apply = async () => {
+      close();
+      if (r.x <= 0.001 && r.y <= 0.001 && r.w >= 0.999 && r.h >= 0.999) return;
+      try {
+        await this.cropStamp(a, r);
+      } catch (err) {
+        console.warn('sobelpdf: crop failed', err);
+        this.toast('Could not crop this image');
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+      else if (e.key === 'Enter') void apply();
+      else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    root.addEventListener('pointerdown', (e) => { if (e.target === root) close(); });
+    root.querySelector('.stamp-crop-actions')!.addEventListener('click', (e) => {
+      const act = (e.target as Element).closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act === 'cancel') close();
+      else if (act === 'apply') void apply();
+      else if (act === 'reset') { r = { x: 0, y: 0, w: 1, h: 1 }; draw(); }
+    });
+    document.body.appendChild(root);
+  }
+
+  private async cropStamp(a: StampAnnot, r: { x: number; y: number; w: number; h: number }): Promise<void> {
+    const im = new Image();
+    im.src = a.dataUrl;
+    await im.decode();
+    const sx = Math.round(r.x * im.naturalWidth), sy = Math.round(r.y * im.naturalHeight);
+    const sw = Math.max(1, Math.round(r.w * im.naturalWidth)), sh = Math.max(1, Math.round(r.h * im.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = sw;
+    c.height = sh;
+    c.getContext('2d')!.drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh);
+    const jpeg = /^data:image\/jpe?g/i.test(a.dataUrl);
+    const before: StampState = { box: { ...a.box }, dataUrl: a.dataUrl };
+    const b = a.box;
+    a.dataUrl = jpeg ? c.toDataURL('image/jpeg', 0.92) : c.toDataURL('image/png');
+    a.box = { x: b.x + r.x * b.w, y: b.y + r.y * b.h, w: r.w * b.w, h: r.h * b.h };
+    this.pushStampEdit(a, before);
+    this.scheduleSave();
+    await this.renderPage(a.page);
   }
 
   /**
@@ -649,7 +925,10 @@ export class AnnotationManager {
     } else if (this.tool === 'stamp') {
       if (!this.pendingStamp) { void this.loadStamp(); return; }
       const w = 160, h = w / this.pendingStamp.aspect;
-      this.add({ id: this.newId(), page: pageNum, type: 'stamp', box: { x: at.x, y: at.y, w, h }, dataUrl: this.pendingStamp.dataUrl });
+      const a: StampAnnot = { id: this.newId(), page: pageNum, type: 'stamp', box: { x: at.x, y: at.y, w, h }, dataUrl: this.pendingStamp.dataUrl };
+      this.selectedStamp = a.id;
+      await this.add(a);
+      this.toast('Drag the corner to resize · Crop from the image toolbar');
     }
   }
 
@@ -1015,19 +1294,21 @@ export class AnnotationManager {
   undo(): void {
     const op = this.undoStack.pop();
     if (!op) return;
-    if (op.kind === 'add') this.annots = this.annots.filter((a) => !op.annots.includes(a));
+    if (op.kind === 'edit') Object.assign(op.annot, { box: { ...op.before.box }, dataUrl: op.before.dataUrl });
+    else if (op.kind === 'add') this.annots = this.annots.filter((a) => !op.annots.includes(a));
     else this.annots.push(...op.annots);
     this.redoStack.push(op);
-    this.rerenderPages(op.annots);
+    this.rerenderPages(op.kind === 'edit' ? [op.annot] : op.annots);
     this.scheduleSave();
   }
   redo(): void {
     const op = this.redoStack.pop();
     if (!op) return;
-    if (op.kind === 'add') this.annots.push(...op.annots);
+    if (op.kind === 'edit') Object.assign(op.annot, { box: { ...op.after.box }, dataUrl: op.after.dataUrl });
+    else if (op.kind === 'add') this.annots.push(...op.annots);
     else this.annots = this.annots.filter((a) => !op.annots.includes(a));
     this.undoStack.push(op);
-    this.rerenderPages(op.annots);
+    this.rerenderPages(op.kind === 'edit' ? [op.annot] : op.annots);
     this.scheduleSave();
   }
 
@@ -1058,7 +1339,7 @@ export class AnnotationManager {
     const pr = this.pdf.getPageEl(pageNum)!.getBoundingClientRect();
     const fx = (clientX - pr.left) / pr.width;
     const fy = (clientY - pr.top) / pr.height;
-    switch (this.pdf.state.rotation) {
+    switch (this.pdf.pageRotation(pageNum)) {
       case 90: return { fx: fy, fy: 1 - fx };
       case 180: return { fx: 1 - fx, fy: 1 - fy };
       case 270: return { fx: 1 - fy, fy: fx };
@@ -1084,11 +1365,42 @@ export class AnnotationManager {
 
   // ---- Export (bake annotations into a downloadable PDF) ----------------
 
-  async exportPdf(): Promise<void> {
-    if (settings.get<boolean>('general.confirmOnExport') && !confirm(`Export this PDF with ${this.annots.length} annotation(s)?`)) return;
+  /** File name of the open document (without ".pdf"), for downloads. Set by the viewer. */
+  fileName = '';
+
+  /** Number of annotations on the open document. */
+  count(): number {
+    return this.annots.length;
+  }
+
+  private downloadName(suffix = ''): string {
+    const base = this.fileName.replace(/\.pdf$/i, '').trim() || `document-${this.pdf.fingerprint().slice(0, 8)}`;
+    return `${base}${suffix}.pdf`;
+  }
+
+  private saveBlob(bytes: BlobPart, name: string): void {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+  }
+
+  /** Download the PDF exactly as it was opened (no annotations). */
+  async downloadOriginal(): Promise<void> {
     const doc = this.pdf.getDocument();
     if (!doc) return;
-    this.toast('Exporting…');
+    this.saveBlob((await doc.getData()) as BlobPart, this.downloadName());
+    this.toast('Downloading PDF');
+  }
+
+  async exportPdf(): Promise<void> {
+    // Nothing to bake in: a plain download of the original file.
+    if (!this.annots.length) return this.downloadOriginal();
+    if (settings.get<boolean>('general.confirmOnExport') && !confirm(`Download this PDF with ${this.annots.length} annotation(s)?`)) return;
+    const doc = this.pdf.getDocument();
+    if (!doc) return;
+    this.toast('Preparing download…');
     const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
     const srcBytes = await doc.getData();
     const out = await PDFDocument.load(srcBytes);
@@ -1158,13 +1470,8 @@ export class AnnotationManager {
     }
 
     const result = await out.save();
-    const blob = new Blob([result as BlobPart], { type: 'application/pdf' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `annotated-${this.pdf.fingerprint().slice(0, 8)}.pdf`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
-    this.toast('Exported ✓');
+    this.saveBlob(result as BlobPart, this.downloadName(' (annotated)'));
+    this.toast('Downloaded with annotations ✓');
   }
 }
 

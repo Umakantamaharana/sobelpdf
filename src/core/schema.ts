@@ -7,14 +7,14 @@
  * so adding a new field here automatically back-fills existing users on upgrade.
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 3;
 
 /** A keybinding is a chord ("ctrl+shift+k") or a Vim-style sequence ("g g"). */
 export type KeyBinding = string;
 
 export type LayoutMode = 'single' | 'two-page' | 'continuous';
 export type FitMode = 'width' | 'height' | 'page' | 'auto' | 'actual';
-export type InvertMode = 'off' | 'smart-invert' | 'custom-colors';
+export type InvertMode = 'off' | 'smart-invert';
 export type ToolbarPosition = 'bottom' | 'left';
 
 /** Optional toolbar items the user can show/hide (page navigation + ⋯ always show). */
@@ -68,6 +68,8 @@ export interface AppSettings {
   };
 
   general: {
+    /** Open PDFs in sobelpdf. Off = the browser's own PDF viewer (popup toggle). */
+    enabled: boolean;
     rememberLastPage: boolean;
     restoreZoom: boolean;
     confirmOnExport: boolean;
@@ -144,6 +146,13 @@ export interface AppSettings {
     readingMode: 'clean' | 'verbatim';
     /** Sentences to synthesise ahead of playback ('off' or a count). */
     lookahead: 'off' | '1' | '2' | '3' | '5';
+    /** The free neural voice (Kokoro, ~80 MB, downloaded once) is used only
+     *  after the user opts in with "Use Free TTS AI"; until then, browser voices. */
+    neuralEnabled: boolean;
+    /** CPU speed check for the neural voice: 'pending' = measure while reading;
+     *  'slow' = this device couldn't keep up, so the AI voice was turned off;
+     *  'keep' = the user turned it back on anyway (don't check again). */
+    cpuCheck: 'pending' | 'slow' | 'keep';
   };
 
   ui: {
@@ -245,7 +254,7 @@ export const COMMANDS: Command[] = [
   { id: 'annot.eraser', title: 'Eraser Tool', category: 'Annotation', defaultKeys: 'e' },
   { id: 'annot.undo', title: 'Undo', category: 'Annotation', defaultKeys: 'ctrl+z' },
   { id: 'annot.redo', title: 'Redo', category: 'Annotation', defaultKeys: 'ctrl+shift+z | ctrl+y' },
-  { id: 'annot.export', title: 'Export Annotated PDF', category: 'Annotation', defaultKeys: 'ctrl+s' },
+  { id: 'annot.export', title: 'Download PDF with Annotations', category: 'Annotation', defaultKeys: 'ctrl+s' },
 
   // TTS
   { id: 'tts.playPause', title: 'Read Aloud: Play / Pause', category: 'TTS', defaultKeys: 'ctrl+shift+u | mediaplaypause' },
@@ -279,11 +288,13 @@ export const COMMANDS: Command[] = [
   { id: 'view.toggleFit', title: 'Fit Width / Fit Page', category: 'View', defaultKeys: '' },
   { id: 'file.print', title: 'Print PDF', category: 'General', defaultKeys: 'ctrl+p' },
   { id: 'file.copyUrl', title: 'Copy PDF Link / Path', category: 'General', defaultKeys: 'ctrl+shift+c' },
+  { id: 'file.download', title: 'Download PDF…', category: 'General', defaultKeys: '' },
+  { id: 'file.downloadOriginal', title: 'Download Original PDF (without annotations)', category: 'General', defaultKeys: '' },
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   meta: { schemaVersion: SCHEMA_VERSION, storageMode: 'local' },
-  general: { rememberLastPage: true, restoreZoom: true, confirmOnExport: true },
+  general: { enabled: true, rememberLastPage: true, restoreZoom: true, confirmOnExport: true },
   viewing: {
     layoutMode: 'continuous',
     fitMode: 'width',
@@ -329,13 +340,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
     device: 'auto',
     readingMode: 'clean',
     lookahead: '2',
+    neuralEnabled: false,
+    cpuCheck: 'pending',
   },
   ui: {
     toolbarVisible: true,
     toolbarPosition: 'bottom',
     toolbarItems: {
       sidebar: true, zoom: true, fit: true, layout: false, rotate: false, annotate: true,
-      night: true, read: true, find: false, save: true, print: true, copyUrl: true, fullscreen: true, palette: false, settings: true,
+      night: true, read: true, find: true, save: true, print: true, copyUrl: true, fullscreen: true, palette: false, settings: true,
     },
     density: 'comfortable',
     distractionFree: false,

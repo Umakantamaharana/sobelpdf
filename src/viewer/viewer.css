@@ -356,7 +356,82 @@ body.lumen-dark .textLayer ::selection { background: rgba(255, 255, 255, 0.24); 
 }
 .annot-textbox:focus { border-color: var(--accent); background: var(--textbox-focus-bg); cursor: text; }
 .annot-textbox:empty::before { content: attr(data-placeholder); opacity: 0.45; pointer-events: none; }
-.annot-stamp { cursor: move; user-select: none; }
+/* Images: a frame holding the picture, a resize corner and a Crop/Delete bar
+   that appear while selected in annotation mode. */
+.annot-stamp { user-select: none; outline: none; }
+.annot-stamp > img { display: block; width: 100%; height: 100%; pointer-events: none; }
+body.annot-active .annot-stamp { cursor: move; }
+body.annot-active .annot-stamp:hover { box-shadow: 0 0 0 1px var(--accent); }
+body.annot-active .annot-stamp.is-selected { box-shadow: 0 0 0 1.5px var(--accent), 0 2px 10px rgba(0, 0, 0, 0.18); }
+.annot-stamp-handle, .annot-stamp-tools { display: none; }
+body.annot-active .annot-stamp.is-selected .annot-stamp-handle {
+  display: block; position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px;
+  border-radius: 3px; background: var(--accent); border: 2px solid #fff;
+  cursor: nwse-resize; touch-action: none;
+}
+body.annot-active .annot-stamp.is-selected .annot-stamp-tools {
+  display: flex; gap: 2px; position: absolute; right: 0; bottom: calc(100% + 6px); padding: 3px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border); border-radius: 10px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  animation: lumen-pop-in var(--motion-in) var(--motion-ease);
+  cursor: default;
+}
+.annot-stamp-tools button {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: none; border-radius: 7px; background: transparent; color: var(--lumen-text); cursor: pointer;
+}
+.annot-stamp-tools button:hover { background: var(--glass-hover); }
+.annot-stamp-tools svg { width: 16px; height: 16px; }
+
+/* Crop dialog */
+.stamp-crop {
+  position: fixed; inset: 0; z-index: 95; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.32);
+  animation: lumen-fade-in var(--motion-in) var(--motion-ease);
+}
+.stamp-crop.is-leaving { animation: lumen-fade-out var(--motion-out) ease forwards; pointer-events: none; }
+.stamp-crop-panel {
+  display: flex; flex-direction: column; gap: 12px; padding: 14px;
+  max-width: min(760px, calc(100vw - 32px));
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border); border-radius: var(--panel-radius);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  animation: lumen-pop-in var(--motion-in) var(--motion-ease);
+}
+.stamp-crop-stage { position: relative; align-self: center; margin: 8px; touch-action: none; line-height: 0; }
+.stamp-crop-shade { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.5); pointer-events: none; }
+.stamp-crop-stage img {
+  display: block; max-width: calc(100vw - 80px); max-height: 62vh;
+  background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 14px 14px;
+}
+.stamp-crop-rect {
+  position: absolute; cursor: move; outline: 1.5px solid #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.stamp-crop-rect i {
+  position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+  background: #fff; border: 1px solid rgba(0, 0, 0, 0.45); border-radius: 3px;
+}
+.stamp-crop-rect i[data-h="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+.stamp-crop-rect i[data-h="n"] { left: 50%; top: 0; cursor: ns-resize; }
+.stamp-crop-rect i[data-h="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+.stamp-crop-rect i[data-h="e"] { left: 100%; top: 50%; cursor: ew-resize; }
+.stamp-crop-rect i[data-h="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+.stamp-crop-rect i[data-h="s"] { left: 50%; top: 100%; cursor: ns-resize; }
+.stamp-crop-rect i[data-h="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+.stamp-crop-rect i[data-h="w"] { left: 0; top: 50%; cursor: ew-resize; }
+.stamp-crop-actions { display: flex; gap: 8px; align-items: center; }
+.stamp-crop-actions span { flex: 1; }
+.stamp-crop-actions button {
+  padding: 7px 14px; border: 1px solid var(--glass-border); border-radius: 8px;
+  background: transparent; color: var(--lumen-text); font: inherit; cursor: pointer;
+}
+.stamp-crop-actions button:hover { background: var(--glass-hover); }
+.stamp-crop-actions button.is-primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+@media print { .annot-stamp-handle, .annot-stamp-tools, .stamp-crop { display: none !important; } }
 .annot-note-editor {
   position: fixed; z-index: 85; width: 240px; max-width: calc(100vw - 24px);
   display: flex; flex-direction: column; gap: 6px; padding: 11px;
@@ -380,19 +455,12 @@ body.lumen-dark .textLayer ::selection { background: rgba(255, 255, 255, 0.24); 
 body.annot-active .pdf-page { cursor: crosshair; }
 body.annot-active.annot-eraser .pdf-page { cursor: cell; }
 
-/* Dark-mode image protection: re-invert the canvas pixels behind image regions
-   so photos/diagrams look normal instead of like negatives. */
-.dark-img-wrap { pointer-events: none; }
-.pdf-image-protect {
-  position: absolute;
-  backdrop-filter: invert(0) hue-rotate(0deg);
-  -webkit-backdrop-filter: invert(0) hue-rotate(0deg);
-  transition: backdrop-filter var(--theme-fade) ease, -webkit-backdrop-filter var(--theme-fade) ease;
-}
-.pdf-scroll.dark-active .pdf-image-protect {
-  backdrop-filter: invert(1) hue-rotate(180deg);
-  -webkit-backdrop-filter: invert(1) hue-rotate(180deg);
-}
+/* Dark-mode image protection: unfiltered copies of the page's image regions
+   (darkmode.ts) stacked over the inverted canvas, so photos/diagrams show their
+   original colours. Shown only in dark mode, instantly — no fade. */
+.dark-img-wrap { position: absolute; inset: 0; pointer-events: none; display: none; }
+.pdf-scroll.dark-active .dark-img-wrap { display: block; }
+.pdf-image-protect { position: absolute; display: block; }
 
 /* ---- Search highlights via the CSS Custom Highlight API ---- */
 ::highlight(lumen-search) { background: rgba(255, 213, 0, 0.42); }
@@ -468,10 +536,18 @@ body.lumen-dark .annot-hl .mark-highlight { mix-blend-mode: screen; }
 .tts-btn:hover { background: var(--glass-hover); }
 .tts-play { background: var(--accent); color: var(--accent-ink); }
 .tts-play:hover { background: color-mix(in srgb, var(--accent) 86%, var(--lumen-bg)); }
-.tts-engine, .tts-voice {
+.tts-voice {
   height: 32px; background: var(--field-bg); color: var(--lumen-text);
   border: 1px solid var(--glass-border); border-radius: 9px; padding: 0 6px; max-width: 150px;
 }
+/* Opt-in to the free on-device AI voice (tts.neuralEnabled). */
+.tts-ai {
+  height: 32px; padding: 0 12px; border-radius: 9px; white-space: nowrap; cursor: pointer;
+  border: 1px solid var(--glass-border); background: transparent; color: var(--lumen-text);
+  font: inherit; font-size: 12px; font-weight: 600; transition: background 0.14s ease;
+}
+.tts-ai:hover { background: var(--glass-hover); }
+.tts-ai.is-on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .tts-close { margin-left: 2px; opacity: 0.75; }
 .tts-close:hover { opacity: 1; }
 .tts-status { font-size: 12px; opacity: 0.7; min-width: 90px; font-variant-numeric: tabular-nums; }
@@ -744,10 +820,6 @@ body[data-toolbar='left'] .lumen-toolbar-handle.is-hidden { transform: translate
 .db-slider input[type=range] { width: 92px; }
 .db-slider output { width: 30px; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .db-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-.db-color input[type=color] {
-  width: 30px; height: 26px; padding: 0; border: 1px solid var(--glass-border);
-  border-radius: 6px; background: none; cursor: pointer;
-}
 .db-close { opacity: 0.75; }
 .db-close:hover { opacity: 1; }
 
@@ -868,10 +940,17 @@ select option:checked { background-color: var(--option-checked); }
 .hint { opacity: 0.6; font-size: 13px; }
 .error-banner {
   position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; max-width: min(92vw, 720px);
   background: #c0392b; color: #fff; padding: 10px 16px; border-radius: var(--panel-radius); z-index: 80;
   box-shadow: var(--glass-shadow);
   animation: lumen-drop-in var(--motion-in) var(--motion-ease);
 }
+.error-banner-btn {
+  flex-shrink: 0; padding: 5px 10px; border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.45); background: rgba(255, 255, 255, 0.16);
+  color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.error-banner-btn:hover { background: rgba(255, 255, 255, 0.28); }
 /* Messages: one at a time, centred just above the toolbar, fade + lift in/out. */
 .lumen-toast {
   position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
@@ -885,8 +964,35 @@ select option:checked { background-color: var(--option-checked); }
   pointer-events: none;
 }
 .lumen-toast.is-leaving { animation: lumen-toast-out var(--motion-out) ease forwards; }
+/* Print preparation: page counter, bar and Cancel (print.ts). */
+.print-progress {
+  position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 14px;
+  width: min(360px, calc(100vw - 32px));
+  background: var(--glass-bg); color: var(--lumen-text);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  padding: 12px 16px; border-radius: var(--panel-radius); z-index: 95;
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  animation: lumen-toast-in var(--motion-in) var(--motion-ease);
+}
+.print-progress.is-leaving { animation: lumen-toast-out var(--motion-out) ease forwards; pointer-events: none; }
+.print-progress-label { font-size: 13px; font-variant-numeric: tabular-nums; }
+.print-progress-bar {
+  grid-column: 1; height: 4px; border-radius: 2px; overflow: hidden; background: var(--hairline);
+}
+.print-progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.12s ease-out; }
+.print-progress-cancel {
+  grid-column: 2; grid-row: 1 / span 2; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--glass-border); background: transparent; color: inherit;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.print-progress-cancel:hover { background: var(--hairline); }
+@media print { .print-progress { display: none !important; } }
 @keyframes lumen-toast-in { from { opacity: 0; transform: translate(-50%, 10px); } }
 @keyframes lumen-toast-out { to { opacity: 0; transform: translate(-50%, 6px); } }
+@keyframes lumen-fade-in { from { opacity: 0; } }
+@keyframes lumen-fade-out { to { opacity: 0; } }
 @keyframes lumen-pop-in { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
 @keyframes lumen-pop-out { to { opacity: 0; transform: translateY(4px) scale(0.98); } }
 @keyframes lumen-drop-in { from { opacity: 0; transform: translate(-50%, -10px); } }
@@ -1056,6 +1162,10 @@ select option:checked { background-color: var(--option-checked); }
 .menu-item.danger { color: #d9534f; }
 .menu-item kbd { opacity: 0.7; }
 .menu-note { padding: 6px 10px 4px; font-size: 11px; opacity: 0.6; }
+/* Download menu (toolbar): icon · label · shortcut */
+.dl-menu { min-width: 236px; display: flex; flex-direction: column; padding: 6px; }
+.dl-menu .menu-item { justify-content: flex-start; gap: 10px; }
+.dl-menu .menu-item > span:nth-child(2) { flex: 1; }
 
 /* ---- One look for every bar in the dock ----
    Main toolbar, annotation, read-aloud, night-mode and find bars share the
@@ -1114,6 +1224,14 @@ kbd {
   .annot-popover, .annot-note-editor, .lumen-color-popover,
   .dark-img-wrap {
     display: none !important;
+  }
+
+  /* Chrome's own Print command (print.ts → installPrintGuard): the live screen
+     has blank off-screen pages, so print a notice; the full pipeline follows. */
+  body.native-print #app, body.native-print #print-container { display: none !important; }
+  body.native-print::after {
+    content: 'sobelpdf is preparing every page for printing. Close this preview; the print dialog will reopen with the whole document.';
+    display: block; padding: 48px; font: 16px/1.5 system-ui, sans-serif; color: #000;
   }
 
   /* When the dedicated print pipeline has rendered all pages, hide the screen viewer. */

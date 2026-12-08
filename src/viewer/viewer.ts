@@ -15,7 +15,7 @@ import type { FitMode } from '../core/schema';
 import { DarkModeEngine } from './darkmode';
 import { SearchController } from './search';
 import { AnnotationManager } from './annotations';
-import { printDocument } from './print';
+import { printDocument, isPreparingPrint, cancelPrint, installPrintGuard } from './print';
 import { TtsController } from './tts';
 import { Toolbar } from '../ui/toolbar';
 import { AnnotationBar } from '../ui/annotationBar';
@@ -76,8 +76,22 @@ async function main() {
   pdf.state.scale = settings.get('viewing.defaultZoom');
   pdf.state.rotation = settings.get('viewing.defaultRotation');
 
-  registerCommands(pdf, dark, palette, search, annot, display, tts);
+  registerCommands(pdf, dark, palette, search, annot, display, tts, toolbar);
+  installPrintGuard(pdf, annot, toast);
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('theme-boot')));
+
+  // Popup switch turned off: hand this tab to the browser's own PDF viewer
+  // straight away (no reload needed), keeping the current page.
+  settings.subscribe('general.enabled', () => {
+    if (settings.get<boolean>('general.enabled') !== false) return;
+    const url = currentFileUrl;
+    if (!url || !/^(?:https?|file):/i.test(url)) {
+      toast('sobelpdf is off — this file was opened here directly, so it stays in sobelpdf');
+      return;
+    }
+    const target = `${url.split('#')[0]}#page=${pdf.state.page}`;
+    void chrome.runtime.sendMessage({ type: 'switch-to-native', url: target }).catch(() => location.replace(target));
+  });
 
   // Re-apply keybindings whenever the keymap changes in settings.
   settings.subscribe('shortcuts.keymap', () => shortcuts.rebuild());
@@ -126,18 +140,160 @@ async function main() {
     { passive: false },
   );
 
-  const file = resolveFileParam();
-  if (!file) {
+  const resolved = resolveFileParam();
+  if (!resolved) {
     showDropZone(pdf, annot);
     return;
   }
-  currentFileUrl = file;
-  try {
-    await openDocument(pdf, annot, file);
-  } catch (err) {
-    console.error(err);
-    showError(String(err));
+  currentFileUrl = resolved.url;
+  await openFromUrl(pdf, annot, resolved.url, resolved.initialPage);
+}
+
+/**
+ * Open the ?file= URL, recovering from the two common failures:
+ *  - http(s) answered with an HTML/403 page (Cloudflare or bot checks on
+ *    ResearchGate, ScienceDirect, …): open the original URL in this tab once,
+ *    so the site's check runs natively; the service worker brings the real PDF
+ *    back here afterwards.
+ *  - file:// unreadable (no file access, or a OneDrive Files-On-Demand file
+ *    that is still downloading on Windows): retry once, then explain and offer
+ *    Retry / Choose file.
+ */
+async function openFromUrl(pdf: PDFViewer, annot: AnnotationManager, url: string, initialPage?: number): Promise<void> {
+  const attempt = () => openDocument(pdf, annot, url, undefined, initialPage);
+  if (/^https?:/i.test(url)) {
+    // Send the Referer the file server expects with the reader's own fetch.
+    await chrome.runtime
+      .sendMessage({ type: 'prepare-fetch', url, referer: expectedReferer(url) })
+      .catch(() => {});
   }
+  try {
+    await attempt();
+    void chrome.runtime.sendMessage({ type: 'reader-opened' }).catch(() => {});
+    return;
+  } catch (err) {
+    logOpenFailure(err);
+    const msg = String(err);
+    if (/^https?:/i.test(url) && /InvalidPDF|UnexpectedResponse|MissingPDF|Failed to fetch|NetworkError/i.test(msg)) {
+      const guard = `sobelpdf.autoBypass:${url}`;
+      if (!sessionStorage.getItem(guard)) {
+        sessionStorage.setItem(guard, '1');
+        toast('This site wants a browser check first — opening the original page…');
+        setTimeout(() => void chrome.runtime.sendMessage({ type: 'open-original-bypass', url, auto: true }), 700);
+        return;
+      }
+      // Already tried the site's own page and the reader is still refused:
+      // show the PDF in Chrome's viewer rather than leave a dead end.
+      toast("This site won't let sobelpdf download the PDF — opening it in Chrome's viewer…");
+      setTimeout(() => void chrome.runtime.sendMessage({ type: 'open-original-bypass', url, auto: false }), 900);
+      return;
+    }
+    if (/^file:/i.test(url)) {
+      // OneDrive may still be fetching a cloud-only file: give it a moment.
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        await attempt();
+        return;
+      } catch (err2) {
+        logOpenFailure(err2);
+        await showFileError(pdf, annot, url, initialPage, String(err2));
+        return;
+      }
+    }
+    showError(msg);
+  }
+}
+
+/**
+ * The Referer a browser navigation to `url` would have carried: the page the
+ * link was clicked on (this page's referrer survives the DNR redirect), else a
+ * referring host the URL itself names (ScienceDirect's `rh` / `tsoh`, base64),
+ * else the file's own origin.
+ */
+function expectedReferer(url: string): string {
+  if (/^https?:/i.test(document.referrer)) return document.referrer;
+  try {
+    const u = new URL(url);
+    for (const key of ['rh', 'tsoh']) {
+      const v = u.searchParams.get(key);
+      if (!v) continue;
+      try {
+        const host = atob(v.replace(/-/g, '+').replace(/_/g, '/'));
+        if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) return `https://${host}/`;
+      } catch {
+        // not base64
+      }
+    }
+    return `${u.origin}/`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * A PDF that couldn't be opened is reported in the page (banner / automatic
+ * fallback), so log it as a one-line warning with its message. console.error
+ * of the pdf.js exception object showed up on chrome://extensions → Errors as
+ * an unreadable "[object Object]".
+ */
+function logOpenFailure(err: unknown): void {
+  const e = err as { name?: string; message?: string } | null;
+  console.warn(`sobelpdf: could not open the PDF (${e?.name ?? 'Error'}: ${e?.message ?? String(err)})`);
+}
+
+/** Explain a local-file failure and offer the fixes that apply. */
+async function showFileError(
+  pdf: PDFViewer,
+  annot: AnnotationManager,
+  url: string,
+  initialPage: number | undefined,
+  msg: string,
+): Promise<void> {
+  let allowed = true;
+  try {
+    allowed = await chrome.extension.isAllowedFileSchemeAccess();
+  } catch {
+    // keep the generic message
+  }
+  if (!allowed) {
+    showError('sobelpdf needs "Allow access to file URLs" to open files from your computer.', [
+      {
+        label: 'Open extension settings',
+        run: () => void chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }),
+      },
+      { label: 'Choose file…', run: () => pickLocalFile(pdf, annot, url) },
+    ], false);
+    return;
+  }
+  showError(
+    `Couldn't read this file. If it is in OneDrive, it may still be downloading or be "online-only" — ` +
+      `make it available offline, or choose it directly. (${msg})`,
+    [
+      { label: 'Retry', run: () => void openFromUrl(pdf, annot, url, initialPage) },
+      { label: 'Choose file…', run: () => pickLocalFile(pdf, annot, url) },
+    ],
+    false,
+  );
+}
+
+/** Let the user pick the file (reading it through the picker works even when
+ *  the file:// fetch does not). Annotations follow the PDF's fingerprint. */
+function pickLocalFile(pdf: PDFViewer, annot: AnnotationManager, originalUrl: string): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/pdf,.pdf';
+  input.addEventListener('change', () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    hideError();
+    const blobUrl = URL.createObjectURL(f);
+    currentFileUrl = originalUrl;
+    openDocument(pdf, annot, blobUrl, f.name).catch((err) => {
+      logOpenFailure(err);
+      showError(String(err));
+    });
+  });
+  input.click();
 }
 
 /** Register every command id this page knows how to perform. */
@@ -149,6 +305,7 @@ function registerCommands(
   annot: AnnotationManager,
   display: DisplayPanel,
   tts: TtsController,
+  toolbar: Toolbar,
 ) {
   commands.registerAll({
     // Navigation
@@ -211,6 +368,14 @@ function registerCommands(
     'annot.export': () => annot.exportPdf(),
     'file.print': () => void printDocument(pdf, annot, toast),
     'file.copyUrl': () => void copyCurrentUrl(),
+    // Download: with annotations there's a choice (with / without); without
+    // any, the original file downloads straight away.
+    'file.download': () => {
+      if (!pdf.getDocument()) return;
+      if (annot.count() > 0) toolbar.openDownloadMenu();
+      else void annot.downloadOriginal();
+    },
+    'file.downloadOriginal': () => void annot.downloadOriginal(),
 
     // Search
     'search.open': () => search.show(window.getSelection()?.toString().trim() || ''),
@@ -234,6 +399,7 @@ function registerCommands(
     // Esc rolls the topmost sub-toolbar back to the main toolbar (fields like
     // the search box and the palette handle their own Esc first).
     'app.escape': () => {
+      if (isPreparingPrint()) return cancelPrint();
       const a = document.activeElement as HTMLElement | null;
       if (a && (a.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName))) return;
       if (settingsDrawer.isOpen()) return settingsDrawer.close();
@@ -256,16 +422,60 @@ function togglePresentation() {
   else void document.documentElement.requestFullscreen().catch(() => {});
 }
 
-function resolveFileParam(): string | null {
-  const p = new URLSearchParams(location.search).get('file');
-  if (!p) return null;
-  // A malformed %-escape would throw; fall back to the raw value rather than
-  // leaving the reader on a blank page.
-  try {
-    return decodeURIComponent(p);
-  } catch {
-    return p;
+const RAW_SCHEME_RE = /^(?:https?|file|blob|data):/i;
+const ENCODED_SCHEME_RE = /^(?:https?|file|blob|data)%3A/i;
+
+interface ResolvedFile {
+  url: string;
+  initialPage?: number;
+}
+
+function resolveFileParam(): ResolvedFile | null {
+  const search = location.search;
+  const match = search.match(/^\?file=([\s\S]*)$/);
+  if (!match) return null;
+  const raw = match[1];
+  if (!raw) return null;
+
+  let url: string;
+  if (RAW_SCHEME_RE.test(raw)) {
+    // Unencoded redirect from declarativeNetRequest: preserve &, +, and %XX intact.
+    url = raw;
+  } else if (ENCODED_SCHEME_RE.test(raw)) {
+    // Encoded by viewerUrl(): stop before any extra extension query param if present.
+    const amp = raw.indexOf('&');
+    const encoded = amp === -1 ? raw : raw.slice(0, amp);
+    try {
+      url = decodeURIComponent(encoded);
+    } catch {
+      url = encoded;
+    }
+  } else {
+    const p = new URLSearchParams(search).get('file');
+    if (!p) return null;
+    try {
+      url = decodeURIComponent(p);
+    } catch {
+      url = p;
+    }
   }
+
+  if (/^file:/i.test(url)) url = normalizeFileUrl(url);
+
+  let initialPage: number | undefined;
+  const hashIdx = url.indexOf('#');
+  const hashSource = location.hash || (hashIdx >= 0 ? url.slice(hashIdx) : '');
+  if (hashSource) {
+    const pageMatch = hashSource.match(/(?:^|[#&])page=(\d+)/i);
+    if (pageMatch) initialPage = Number(pageMatch[1]);
+  }
+
+  return { url, initialPage };
+}
+
+/** Windows paths pasted or passed in odd forms: backslashes, `file://C:/…`. */
+function normalizeFileUrl(url: string): string {
+  return url.replace(/\\/g, '/').replace(/^file:\/*([a-z]:)/i, 'file:///$1');
 }
 
 /** Per-document view state (page + zoom), restored on reopen when enabled. */
@@ -287,6 +497,7 @@ async function openDocument(
   annot: AnnotationManager,
   url: string,
   displayName?: string,
+  initialPage?: number,
 ): Promise<void> {
   const loadWrap = document.getElementById('loading');
   const loadBar = loadWrap?.querySelector<HTMLElement>('.load-progress');
@@ -306,12 +517,14 @@ async function openDocument(
         const saved = (await chrome.storage.local.get(viewKey(fp)))[viewKey(fp)] as
           | { page?: number; fit?: FitMode; scale?: number }
           | undefined;
-        if (!saved) return;
-        if (settings.get<boolean>('general.rememberLastPage') && saved.page) pdf.state.page = saved.page;
-        if (settings.get<boolean>('general.restoreZoom') && saved.fit) {
-          pdf.state.fit = saved.fit;
-          if (saved.fit === 'actual' && saved.scale) pdf.state.scale = saved.scale;
+        if (saved) {
+          if (settings.get<boolean>('general.rememberLastPage') && saved.page) pdf.state.page = saved.page;
+          if (settings.get<boolean>('general.restoreZoom') && saved.fit) {
+            pdf.state.fit = saved.fit;
+            if (saved.fit === 'actual' && saved.scale) pdf.state.scale = saved.scale;
+          }
         }
+        if (initialPage && initialPage >= 1) pdf.state.page = initialPage;
       },
       (loaded, total) => {
         if (!loadBar || !loadFill || !loadPill) return;
@@ -327,6 +540,7 @@ async function openDocument(
       },
     );
     await annot.load();
+    annot.fileName = displayName ?? filenameFromUrl(url);
     void pdf.getTitle(displayName ?? filenameFromUrl(url)).then((title) => {
       document.title = title ? `${title} — sobelpdf` : 'sobelpdf';
     });
@@ -358,7 +572,7 @@ function showDropZone(pdf: PDFViewer, annot: AnnotationManager) {
     dz.hidden = true;
     openDocument(pdf, annot, url, file.name)
       .catch((err) => {
-        console.error(err);
+        logOpenFailure(err);
         dz.hidden = false;
         showError(String(err));
       });
@@ -375,10 +589,47 @@ function showDropZone(pdf: PDFViewer, annot: AnnotationManager) {
   });
 }
 
-function showError(msg: string) {
+interface ErrorAction { label: string; run: () => void }
+
+function hideError(): void {
+  const el = document.getElementById('error');
+  if (el) el.hidden = true;
+}
+
+/**
+ * Show the error banner. `actions` replace the default "Open original URL"
+ * button; pass `prefix = false` when `msg` is already a full sentence.
+ */
+function showError(msg: string, actions?: ErrorAction[], prefix = true) {
   const el = document.getElementById('error')!;
   el.hidden = false;
-  el.textContent = `Could not open PDF: ${msg}`;
+  el.replaceChildren();
+
+  const text = document.createElement('span');
+  const isNonPdf = /InvalidPDFException|UnexpectedResponseException|MissingPDFException/i.test(msg);
+  text.textContent = !prefix
+    ? msg
+    : isNonPdf
+      ? `Could not open PDF: ${msg} (The server may have returned an HTML page, login wall, or security check.)`
+      : `Could not open PDF: ${msg}`;
+  el.appendChild(text);
+
+  const list: ErrorAction[] =
+    actions ??
+    (currentFileUrl && /^(?:https?|file):/i.test(currentFileUrl)
+      ? [{
+          label: 'Open original URL',
+          run: () => void chrome.runtime.sendMessage({ type: 'open-original-bypass', url: currentFileUrl }),
+        }]
+      : []);
+  for (const a of list) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'error-banner-btn';
+    btn.textContent = a.label;
+    btn.addEventListener('click', a.run);
+    el.appendChild(btn);
+  }
 }
 
 async function copyCurrentUrl(): Promise<void> {

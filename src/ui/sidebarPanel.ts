@@ -162,17 +162,28 @@ export class SidebarPanel {
     if (!doc || !canvas) return;
     this.rendered.add(pageNum);
     try {
+      // Thumbnails yield to the main view: wait until its renders are done.
+      await this.pdf.whenIdle();
+      if (this.pdf.getDocument() !== doc) return;
       const page = await doc.getPage(pageNum);
       const targetW = 150;
-      const base = page.getViewport({ scale: 1, rotation: this.pdf.state.rotation });
+      const rotation = this.pdf.pageRotation(pageNum);
+      const base = page.getViewport({ scale: 1, rotation });
       const scale = targetW / base.width;
-      const vp = page.getViewport({ scale, rotation: this.pdf.state.rotation });
+      const vp = page.getViewport({ scale, rotation });
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.floor(vp.width * dpr);
       canvas.height = Math.floor(vp.height * dpr);
       canvas.style.width = `${Math.floor(vp.width)}px`;
       canvas.style.height = `${Math.floor(vp.height)}px`;
       const ctx = canvas.getContext('2d', { alpha: false })!;
+      // Already on screen? Downscale the page's canvas instead of rendering again.
+      const src = this.pdf.getPageCanvas(pageNum);
+      if (src && src.width > 0) {
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+        return;
+      }
       await page.render({
         canvasContext: ctx,
         viewport: vp,

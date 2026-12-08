@@ -7,6 +7,13 @@
  * is fetched, satisfying the Manifest V3 CSP.
  *
  * It is view-only: dark mode, annotations, and TTS attach as separate layers.
+ *
+ * Large documents: page boxes are laid out from page 1's size at once, and the
+ * real sizes stream in from an idle-time background scan (`scanPageSizes`).
+ * Renders go through a small priority queue (nearest the current page first,
+ * at most MAX_CONCURRENT_RENDERS in flight, pages scrolled past are dropped),
+ * and text layers survive zoom/rotation via `TextLayer.update()`. Every
+ * viewport includes the page's own /Rotate (`viewportFor`, `pageRotation`).
  */
 
 import * as pdfjsLib from 'pdfjs-dist';
@@ -47,7 +54,12 @@ interface PageEntry {
    *  generation discards its result instead of marking the page rendered. */
   gen: number;
   page?: PDFPageProxy;
+  /** Live pdf.js text layer; kept across zoom/rotation (`update()`), dropped on eviction. */
+  textLayer: TextLayer | null;
 }
+
+/** Unscaled, unrotated page size (PDF points) and the page's own /Rotate. */
+interface PageSize { w: number; h: number; rotate: number }
 
 /** One text item with its box on the unrotated page (PDF points, top-left origin). */
 export interface PageTextItem {
@@ -82,6 +94,10 @@ const ZOOM_SETTLE_MS = 140;
 const ZOOM_ANIM_MS = 220;
 /** Multiplicative step for one zoom-in / zoom-out press. */
 const ZOOM_STEP = 1.2;
+/** Page renders allowed in flight at once (more just queue up on the worker). */
+const MAX_CONCURRENT_RENDERS = 2;
+/** Page proxies fetched per background batch when learning page sizes. */
+const SIZE_BATCH = 50;
 
 interface PixelBox { w: number; h: number; cssW: string; cssH: string }
 
@@ -99,6 +115,16 @@ function releaseCanvas(c: HTMLCanvasElement): void {
   c.height = 0;
 }
 
+function sizeOf(page: PDFPageProxy): PageSize {
+  const vp = page.getViewport({ scale: 1, rotation: 0 });
+  return { w: vp.width, h: vp.height, rotate: ((page.rotate % 360) + 360) % 360 };
+}
+
+const idle: (fn: () => void) => void =
+  typeof requestIdleCallback === 'function'
+    ? (fn) => void requestIdleCallback(fn, { timeout: 300 })
+    : (fn) => void setTimeout(fn, 16);
+
 export class PDFViewer {
   private container: HTMLElement;
   private content: HTMLDivElement;
@@ -109,6 +135,21 @@ export class PDFViewer {
   private listeners = new Set<StateListener>();
   private pageRenderedListeners = new Set<(pageNum: number) => void>();
   private textCache = new Map<number, string[]>();
+  private pageReleasedListeners = new Set<(pageNum: number) => void>();
+
+  /** Per-page unit size, learned lazily (null = not fetched yet → `defaultSize`). */
+  private sizes: Array<PageSize | null> = [];
+  private defaultSize: PageSize = { w: 612, h: 792, rotate: 0 };
+  /** Bumped per document so a stale background size scan stops. */
+  private docToken = 0;
+
+  /** Render queue (cf. pdf.js PDFRenderingQueue): page → forced (render even if
+   *  the observer no longer reports it visible, e.g. right after a re-layout). */
+  private queue = new Map<number, boolean>();
+  private running = 0;
+  private paused = false;
+  private pumpScheduled = false;
+  private idleWaiters: Array<() => void> = [];
 
   state: ViewerState = {
     page: 1,
@@ -154,16 +195,32 @@ export class PDFViewer {
     const assetBase = chrome?.runtime?.getURL?.('pdfjs/') ?? 'pdfjs/';
     const task = pdfjsLib.getDocument({
       url,
+      withCredentials: /^https?:/i.test(url),
       cMapUrl: `${assetBase}cmaps/`,
       cMapPacked: true,
       standardFontDataUrl: `${assetBase}standard_fonts/`,
       useSystemFonts: true,
+      // Errors only: pdf.js otherwise logs harmless notices (e.g. "Unable to
+      // determine content-length…" for servers without that header) that land
+      // on chrome://extensions → Errors.
+      verbosity: pdfjsLib.VerbosityLevel.ERRORS,
     });
     if (onProgress) {
       task.onProgress = (p: { loaded: number; total?: number }) => onProgress(p.loaded, p.total ?? 0);
     }
     this.doc = await task.promise;
     this.state.pageCount = this.doc.numPages;
+    const token = ++this.docToken;
+    this.queue.clear();
+    this.textCache.clear();
+    this.geomCache.clear();
+    this.imageCache.clear();
+    // Size every page like page 1 for now (one worker round trip instead of N);
+    // real sizes stream in from the background scan below.
+    const first = await this.doc.getPage(1);
+    this.defaultSize = sizeOf(first);
+    this.sizes = new Array(this.doc.numPages).fill(null);
+    this.sizes[0] = this.defaultSize;
     await onOpen?.(this.fingerprint());
     this.state.page = Math.min(Math.max(1, this.state.page), this.state.pageCount);
     await this.buildLayout();
@@ -172,6 +229,85 @@ export class PDFViewer {
       this.entries[this.state.page - 1]?.el.scrollIntoView({ block: 'start' });
     }
     this.emit();
+    void this.scanPageSizes(token);
+  }
+
+  /**
+   * Learn every page's real size in the background, in idle-time batches, and
+   * correct only the boxes that differ from the page-1 estimate — keeping the
+   * page under the viewport centre still. Uniform documents never re-layout.
+   */
+  private async scanPageSizes(token: number): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return;
+    const n = doc.numPages;
+    const fitBefore = this.state.fit !== 'actual' ? this.fitScaleSync() : null;
+    for (let start = 0; start < n; start += SIZE_BATCH) {
+      await new Promise<void>((r) => idle(r));
+      if (token !== this.docToken) return;
+      const idx: number[] = [];
+      for (let i = start; i < Math.min(n, start + SIZE_BATCH); i++) if (!this.sizes[i]) idx.push(i);
+      const pages = await Promise.all(idx.map((i) => doc.getPage(i + 1).catch(() => null)));
+      if (token !== this.docToken) return;
+      const changed: number[] = [];
+      pages.forEach((page, k) => {
+        if (!page) return;
+        const i = idx[k];
+        const e = this.entries[i];
+        if (e && !e.page) e.page = page;
+        if (this.learnSize(i, page)) changed.push(i);
+      });
+      if (changed.length && !this.animating) this.reboxPages(changed);
+    }
+    // Mixed page sizes can change the fit scale (fit uses the widest/tallest page).
+    if (token === this.docToken && fitBefore != null) {
+      const fitAfter = this.fitScaleSync();
+      if (fitAfter != null && Math.abs(fitAfter - fitBefore) / fitBefore > 0.005) void this.rerenderAll();
+    }
+  }
+
+  /** Record a page's real size; true if it differs from what its box assumed. */
+  private learnSize(i: number, page: PDFPageProxy): boolean {
+    const had = this.sizes[i] ?? this.defaultSize;
+    const s = sizeOf(page);
+    this.sizes[i] = s;
+    return Math.abs(s.w - had.w) > 0.01 || Math.abs(s.h - had.h) > 0.01 || s.rotate !== had.rotate;
+  }
+
+  /** Re-apply the boxes of some pages at the shown scale, keeping the view anchored. */
+  private reboxPages(indexes: number[]): void {
+    const anchor = this.state.layout !== 'single' ? this.captureAnchor() : null;
+    const dpr = window.devicePixelRatio || 1;
+    for (const i of indexes) {
+      const e = this.entries[i];
+      if (!e) continue;
+      const { w, h } = this.dims(i, this.shownScale);
+      const box = pixelBox(w, h, dpr);
+      this.applyBox(e, box);
+      e.canvas.style.width = box.cssW;
+      e.canvas.style.height = box.cssH;
+    }
+    this.updateSpreadWidths();
+    this.restoreAnchor(anchor);
+  }
+
+  /** Total rotation of a page as shown: the page's own /Rotate plus the user's. */
+  pageRotation(pageNum: number): number {
+    const s = this.sizes[pageNum - 1] ?? this.defaultSize;
+    return (s.rotate + this.state.rotation) % 360;
+  }
+
+  /** CSS size of page `i` (0-based) at `scale`, honouring its total rotation. */
+  private dims(i: number, scale: number): { w: number; h: number } {
+    const s = this.sizes[i] ?? this.defaultSize;
+    const swap = (s.rotate + this.state.rotation) % 180 !== 0;
+    return swap ? { w: s.h * scale, h: s.w * scale } : { w: s.w * scale, h: s.h * scale };
+  }
+
+  /** Viewport for a page at `scale`, with its /Rotate included (pdf.js's
+   *  `rotation` option replaces the page's own rotation instead of adding to it). */
+  private viewportFor(page: PDFPageProxy, scale: number): ReturnType<PDFPageProxy['getViewport']> {
+    return page.getViewport({ scale, rotation: (page.rotate + this.state.rotation) % 360 });
   }
 
   /** (Re)build the page scaffold for the current layout and wire lazy rendering. */
@@ -210,8 +346,10 @@ export class PDFViewer {
         rendering: null,
         pending: null,
         gen: 0,
+        textLayer: null,
       };
     };
+    this.queue.clear();
 
     if (this.state.layout === 'two-page') {
       for (let i = 1; i <= count; i += 2) {
@@ -248,31 +386,15 @@ export class PDFViewer {
   }
 
   /** Reserve each page's box at the current scale so scrollbars are correct
-   *  before a page renders. Page proxies are fetched in parallel (and reused
-   *  once cached) so large documents don't block load on a sequential loop. */
+   *  before a page renders. Synchronous: sizes come from the size table (pages
+   *  not scanned yet use the page-1 estimate), so no worker round trips. */
   private async presize(): Promise<void> {
     if (!this.doc) return;
     const effScale = await this.effectiveScale();
     const dpr = window.devicePixelRatio || 1;
     // One device pixel in CSS px — lets CSS snap page offsets to the pixel grid.
     this.container.style.setProperty('--dpx', `${1 / dpr}px`);
-    await Promise.all(
-      this.entries.map(async (entry, i) => {
-        if (!entry) return;
-        const page = entry.page ?? (await this.doc!.getPage(i + 1));
-        entry.page = page;
-        const vp = page.getViewport({ scale: effScale, rotation: this.state.rotation });
-        const box = pixelBox(vp.width, vp.height, dpr);
-        this.applyBox(entry, box);
-        // Scale the (still stale) canvas and overlays with the box immediately,
-        // so a zoom looks like a smooth stretch until the crisp re-render swaps in.
-        entry.canvas.style.width = box.cssW;
-        entry.canvas.style.height = box.cssH;
-        entry.el.style.setProperty('--scale-factor', String(effScale));
-      }),
-    );
-    this.shownScale = effScale;
-    this.updateSpreadWidths();
+    this.applyScaleSync(effScale);
   }
 
   /** Scale currently laid out on screen (differs from state.scale mid-animation). */
@@ -302,7 +424,7 @@ export class PDFViewer {
           const pageNum = Number((ent.target as HTMLElement).dataset.page);
           if (ent.isIntersecting) {
             this.visible.add(pageNum);
-            void this.renderPage(pageNum);
+            this.requestRender(pageNum);
             if (ent.intersectionRatio > 0.5 && pageNum !== this.state.page) {
               this.state.page = pageNum;
               this.emit();
@@ -341,7 +463,8 @@ export class PDFViewer {
     }
     for (let i = 0; i < this.entries.length; i++) {
       const e = this.entries[i];
-      if (!e || !e.rendered) continue;
+      // Also cancel renders still in flight for pages the user scrolled past.
+      if (!e || (!e.rendered && !e.pending && !e.textLayerRendered)) continue;
       const pageNum = i + 1;
       if (pageNum < lo - KEEP_MARGIN || pageNum > hi + KEEP_MARGIN) this.releasePage(e);
     }
@@ -352,15 +475,121 @@ export class PDFViewer {
     entry.pending = null;
     entry.rendering?.cancel();
     entry.rendering = null;
-    // Zeroing the backing store releases the memory; the CSS box size is kept.
-    entry.canvas.width = 0;
-    entry.canvas.height = 0;
+    // Swap in a blank canvas (no context, so it's transparent and the page's
+    // background shows) and free the old one's memory. Zeroing the visible
+    // canvas instead left an opaque (alpha:false) canvas on screen, which
+    // Chrome paints black, so the dark-mode invert flashed it light grey
+    // while scrolling fast.
+    const blank = document.createElement('canvas');
+    blank.className = 'pdf-canvas';
+    blank.style.width = entry.canvas.style.width;
+    blank.style.height = entry.canvas.style.height;
+    entry.el.replaceChild(blank, entry.canvas);
+    releaseCanvas(entry.canvas);
+    entry.canvas = blank;
     entry.rendered = false;
+    entry.textLayer?.cancel();
+    entry.textLayer = null;
     entry.textLayerRendered = false;
     entry.textLayerDiv.replaceChildren();
     entry.linkLayer.replaceChildren();
     entry.textDivs = [];
     entry.textItems = [];
+    const pageNum = Number(entry.el.dataset.page);
+    this.pageReleasedListeners.forEach((fn) => fn(pageNum));
+  }
+
+  // ---- Render queue -----------------------------------------------------
+
+  /** Ask for a page to be rendered; the queue decides when (nearest the view first). */
+  private requestRender(pageNum: number, force = false): void {
+    const e = this.entries[pageNum - 1];
+    if (!e || e.rendered || e.pending) return;
+    this.queue.set(pageNum, force || this.queue.get(pageNum) === true);
+    this.schedulePump();
+  }
+
+  private schedulePump(): void {
+    if (this.pumpScheduled) return;
+    this.pumpScheduled = true;
+    queueMicrotask(() => {
+      this.pumpScheduled = false;
+      this.pump();
+    });
+  }
+
+  private pump(): void {
+    if (this.paused || this.animating) return;
+    while (this.running < MAX_CONCURRENT_RENDERS) {
+      const next = this.pickNext();
+      if (next == null) break;
+      this.queue.delete(next);
+      this.running++;
+      void this.renderPage(next).finally(() => {
+        this.running--;
+        this.schedulePump();
+      });
+    }
+    if (this.running === 0 && this.queue.size === 0) {
+      this.prefetchNeighbour();
+      if (this.running === 0) this.idleWaiters.splice(0).forEach((fn) => fn());
+    }
+  }
+
+  /** Highest-priority queued page: the one nearest the current page. Pages the
+   *  user already scrolled past (no longer visible, not forced) are dropped. */
+  private pickNext(): number | null {
+    let best: number | null = null;
+    let bestD = Infinity;
+    const centre = this.state.page;
+    for (const [p, forced] of this.queue) {
+      const e = this.entries[p - 1];
+      const keep = forced || this.visible.has(p) || this.state.layout === 'single';
+      if (!e || e.rendered || e.pending || !keep) {
+        this.queue.delete(p);
+        continue;
+      }
+      const d = Math.abs(p - centre);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /** When the view is idle, pre-render the page just below (then above) it. */
+  private prefetchNeighbour(): void {
+    if (this.state.layout === 'single' || this.visible.size === 0) return;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of this.visible) {
+      if (p < lo) lo = p;
+      if (p > hi) hi = p;
+    }
+    for (const p of [hi + 1, lo - 1]) {
+      const e = this.entries[p - 1];
+      if (e && !e.rendered && !e.pending) {
+        this.running++;
+        void this.renderPage(p).finally(() => {
+          this.running--;
+          this.schedulePump();
+        });
+        return;
+      }
+    }
+  }
+
+  /** Stop/resume on-screen rendering (the print pipeline needs the worker). */
+  setRenderingPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) this.schedulePump();
+  }
+
+  /** Resolves once no page render is queued or running. */
+  whenIdle(): Promise<void> {
+    if (this.running === 0 && this.queue.size === 0) return Promise.resolve();
+    return new Promise((r) => this.idleWaiters.push(r));
   }
 
   /** Render a single page to its canvas at device pixel ratio. Idempotent:
@@ -384,11 +613,14 @@ export class PDFViewer {
   private async doRenderPage(pageNum: number, entry: PageEntry, gen: number): Promise<void> {
     const page = entry.page ?? (await this.doc!.getPage(pageNum));
     entry.page = page;
+    // First real look at this page's size: fix its box (and the view anchor)
+    // before drawing if it differs from the estimate it was laid out with.
+    if (!this.sizes[pageNum - 1] && this.learnSize(pageNum - 1, page)) this.reboxPages([pageNum - 1]);
     const effScale = await this.effectiveScale();
     // Invalidated (zoom/rotate/evict) while we were awaiting — a newer render owns the page.
     if (gen !== entry.gen) return;
     const dpr = window.devicePixelRatio || 1;
-    const viewport = page.getViewport({ scale: effScale, rotation: this.state.rotation });
+    const viewport = this.viewportFor(page, effScale);
     const box = pixelBox(viewport.width, viewport.height, dpr);
 
     // Double-buffer: draw into a detached canvas and swap it in only once it is
@@ -428,7 +660,9 @@ export class PDFViewer {
       if (gen !== entry.gen) return;
       this.pageRenderedListeners.forEach((fn) => fn(pageNum));
     } catch (err: any) {
-      if (err?.name !== 'RenderingCancelledException') console.error('render error', err);
+      if (err?.name !== 'RenderingCancelledException' && err?.name !== 'AbortException') {
+        console.error('render error', err);
+      }
       releaseCanvas(canvas);
     } finally {
       // Only clear our own task — a cancelled older render settling late must
@@ -439,13 +673,21 @@ export class PDFViewer {
 
   /** Render the selectable/searchable text layer over a page's canvas. */
   private async renderTextLayer(entry: PageEntry, page: PDFPageProxy, viewport: any): Promise<void> {
-    if (entry.textLayerRendered) return;
+    if (entry.textLayerRendered) {
+      // Zoom / rotation: re-fit the existing spans instead of rebuilding them
+      // (a rebuild re-streams the text and re-measures every span). The spans
+      // stay the same nodes, so search / TTS references remain valid.
+      entry.textLayer?.update({ viewport });
+      return;
+    }
+    entry.textLayer?.cancel();
     entry.textLayerDiv.replaceChildren();
     const textLayer = new TextLayer({
       textContentSource: page.streamTextContent({ includeMarkedContent: false }),
       container: entry.textLayerDiv,
       viewport,
     });
+    entry.textLayer = textLayer;
     await textLayer.render();
     guardTextLayer(entry.textLayerDiv); // smooth selection across span gaps
     void this.renderLinks(entry, page, viewport);
@@ -580,6 +822,7 @@ export class PDFViewer {
     this.cancelZoomFx();
     const anchor = this.captureAnchor(at);
 
+    this.queue.clear();
     for (const e of this.entries) {
       if (!e) continue;
       e.gen++;
@@ -587,8 +830,8 @@ export class PDFViewer {
       e.rendering?.cancel();
       e.rendering = null;
       e.rendered = false;
-      e.textLayerRendered = false;
-      e.textLayerDiv.replaceChildren();
+      // Text layers are kept: they scale with --scale-factor and are re-fitted
+      // with TextLayer.update() when the page re-renders.
     }
     await this.presize();
 
@@ -607,17 +850,31 @@ export class PDFViewer {
     this.emit();
   }
 
-  /** Render all pages whose element currently overlaps the scroll viewport. */
+  /** Queue every page whose element currently overlaps the scroll viewport.
+   *  Pages are laid out top to bottom, so the scan starts near the current
+   *  page and stops once it has passed the viewport (no full-document walk). */
   private async renderVisiblePages(): Promise<void> {
     const cr = this.container.getBoundingClientRect();
-    const jobs: Promise<void>[] = [];
-    for (let i = 0; i < this.entries.length; i++) {
-      const e = this.entries[i];
-      if (!e) continue;
-      const r = e.el.getBoundingClientRect();
-      if (r.bottom >= cr.top - 300 && r.top <= cr.bottom + 300) jobs.push(this.renderPage(i + 1));
+    const top = cr.top - 300;
+    const bottom = cr.bottom + 300;
+    const n = this.entries.length;
+    const start = Math.min(Math.max(0, this.state.page - 1), n - 1);
+    const inView = (i: number) => {
+      const r = this.entries[i]?.el.getBoundingClientRect();
+      return r ? { above: r.bottom < top, below: r.top > bottom } : null;
+    };
+    for (let i = start; i < n; i++) {
+      const v = inView(i);
+      if (!v) continue;
+      if (v.below) break;
+      if (!v.above) this.requestRender(i + 1, true);
     }
-    await Promise.all(jobs);
+    for (let i = start - 1; i >= 0; i--) {
+      const v = inView(i);
+      if (!v) continue;
+      if (v.above) break;
+      if (!v.below) this.requestRender(i + 1, true);
+    }
   }
 
   /** Resolve the scale actually used, honoring fit modes against the viewport. */
@@ -625,10 +882,7 @@ export class PDFViewer {
     if (!this.doc) return this.state.scale;
     // 'actual' = manual zoom: use whatever scale the user set (NOT a reset to 1).
     if (this.state.fit === 'actual') return this.state.scale;
-    const page = await this.doc.getPage(this.state.page || 1);
-    const unit = page.getViewport({ scale: 1, rotation: this.state.rotation });
-    return (this.state.scale = this.fitFor(unit.width, unit.height));
-    return this.state.scale;
+    return (this.state.scale = this.fitScaleSync() ?? this.state.scale);
   }
 
   // ---- Public controls (wired to commands) ------------------------------
@@ -680,7 +934,7 @@ export class PDFViewer {
     const target = await this.resolveDestination(dest);
     if (!target) return;
     const entry = this.entries[target.page - 1];
-    if (this.state.layout === 'single' || target.top == null || this.state.rotation !== 0 || !entry) {
+    if (this.state.layout === 'single' || target.top == null || this.pageRotation(target.page) !== 0 || !entry) {
       return this.goToPage(target.page);
     }
     this.state.page = target.page;
@@ -903,12 +1157,21 @@ export class PDFViewer {
     this.emit();
   }
 
-  /** Fit scale for the current container size, from the cached page proxy. */
+  /**
+   * Fit scale for the current container size. Like Chrome's viewer, fit uses
+   * the widest / tallest page known so far rather than the current page, so a
+   * small inserted page (a scan, a figure) doesn't resize the whole document.
+   */
   private fitScaleSync(): number | null {
-    const page = this.entries[(this.state.page || 1) - 1]?.page;
-    if (!page) return null;
-    const unit = page.getViewport({ scale: 1, rotation: this.state.rotation });
-    return this.fitFor(unit.width, unit.height);
+    if (!this.doc || !this.sizes.length) return null;
+    let w = 0;
+    let h = 0;
+    for (let i = 0; i < this.sizes.length; i++) {
+      const d = this.dims(i, 1);
+      if (d.w > w) w = d.w;
+      if (d.h > h) h = d.h;
+    }
+    return this.fitFor(w, h);
   }
 
   /** Scale for the current fit mode given an unscaled page size. */
@@ -926,10 +1189,11 @@ export class PDFViewer {
   /** Synchronous presize at an explicit scale (one animation frame). */
   private applyScaleSync(scale: number): void {
     const dpr = window.devicePixelRatio || 1;
-    for (const entry of this.entries) {
-      if (!entry?.page) continue;
-      const vp = entry.page.getViewport({ scale, rotation: this.state.rotation });
-      const box = pixelBox(vp.width, vp.height, dpr);
+    for (let i = 0; i < this.entries.length; i++) {
+      const entry = this.entries[i];
+      if (!entry) continue;
+      const vp = this.dims(i, scale);
+      const box = pixelBox(vp.w, vp.h, dpr);
       this.applyBox(entry, box);
       entry.canvas.style.width = box.cssW;
       entry.canvas.style.height = box.cssH;
@@ -1064,11 +1328,25 @@ export class PDFViewer {
   async getPageSize(pageNum: number): Promise<{ width: number; height: number }> {
     const cached = this.sizeCache.get(pageNum);
     if (cached) return cached;
+    const known = this.sizes[pageNum - 1];
+    if (known) return { width: known.w, height: known.h };
     const page = this.entries[pageNum - 1]?.page ?? (await this.doc!.getPage(pageNum));
     const vp = page.getViewport({ scale: 1, rotation: 0 });
     const size = { width: vp.width, height: vp.height };
     this.sizeCache.set(pageNum, size);
     return size;
+  }
+
+  /** The page's current on-screen canvas (unfiltered pixels), or null if not rendered. */
+  getPageCanvas(pageNum: number): HTMLCanvasElement | null {
+    const e = this.entries[pageNum - 1];
+    return e?.rendered ? e.canvas : null;
+  }
+
+  /** Fired when a far-away page's canvas is freed (overlays should free theirs). */
+  onPageReleased(fn: (pageNum: number) => void): () => void {
+    this.pageReleasedListeners.add(fn);
+    return () => this.pageReleasedListeners.delete(fn);
   }
 
   /** Stable per-document id for persisting annotations. */
@@ -1101,7 +1379,7 @@ export class PDFViewer {
     const cached = this.imageCache.get(pageNum);
     if (cached) return cached;
     if (!this.doc) return [];
-    const page = await this.doc.getPage(pageNum);
+    const page = this.entries[pageNum - 1]?.page ?? (await this.doc.getPage(pageNum));
     const vp = page.getViewport({ scale: 1, rotation: 0 });
     const ops = await page.getOperatorList();
     const OPS = pdfjsLib.OPS;

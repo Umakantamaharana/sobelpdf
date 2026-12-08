@@ -4,13 +4,13 @@
  * Opened from the toolbar's sliders button (or Shift+Alt+D), it rolls in over
  * the main toolbar as a single row of controls: dark-mode switch, mode,
  * the built-in "Soft Night" theme chip (click to restore brightness 1 /
- * contrast 0.6), brightness and contrast sliders, image protection, and — in
- * custom-colors mode only — background/text pickers. × rolls back.
+ * contrast 0.6), brightness and contrast sliders and image protection.
+ * × rolls back.
  * Everything writes to settings.darkMode, which the DarkModeEngine applies live.
  */
 
 import { settings } from '../core/settings';
-import { AppSettings, ColorPreset } from '../core/schema';
+import { AppSettings } from '../core/schema';
 import { applyPreset } from '../viewer/darkmode';
 import { dock } from './dock';
 import { icon } from './icons';
@@ -49,20 +49,8 @@ export class DisplayPanel {
   private dm(): AppSettings['darkMode'] {
     return settings.get('darkMode');
   }
-  private activePreset(): ColorPreset {
-    const dm = this.dm();
-    return dm.presets.find((p) => p.id === dm.activePresetId) ?? dm.presets[0];
-  }
-
-  private async updatePresetColor(which: 'background' | 'foreground', value: string) {
-    const dm = this.dm();
-    const presets = dm.presets.map((p) => (p.id === dm.activePresetId ? { ...p, [which]: value } : p));
-    await settings.patch({ 'darkMode.presets': presets, 'darkMode.enabled': true });
-  }
-
   private render(): void {
     const dm = this.dm();
-    const preset = this.activePreset();
     const themes = dm.presets
       .map((p) => {
         const matches =
@@ -82,7 +70,6 @@ export class DisplayPanel {
       </label>
       <select id="db-mode" class="db-select" title="Mode">
         <option value="smart-invert" ${dm.mode === 'smart-invert' ? 'selected' : ''}>Smart invert</option>
-        <option value="custom-colors" ${dm.mode === 'custom-colors' ? 'selected' : ''}>Custom colors</option>
         <option value="off" ${dm.mode === 'off' ? 'selected' : ''}>Off</option>
       </select>
       ${themes}
@@ -96,10 +83,6 @@ export class DisplayPanel {
       <label class="db-check" title="Keep photos looking normal under smart invert">
         <input type="checkbox" id="db-img" ${dm.smartImageProtection ? 'checked' : ''}/>${icon('image')}
       </label>
-      ${dm.mode === 'custom-colors' ? `
-      <span class="db-sep"></span>
-      <label class="db-color" title="Background"><input type="color" id="db-bg" value="${preset.background}"/></label>
-      <label class="db-color" title="Text"><input type="color" id="db-fg" value="${preset.foreground}"/></label>` : ''}
       <span class="db-sep"></span>
       <button class="annot-tbtn db-close" title="Close night mode toolbar (Esc)" aria-label="Close night mode toolbar">${icon('x')}</button>
     `;
@@ -113,8 +96,6 @@ export class DisplayPanel {
         if (p) void applyPreset(p);
       }),
     );
-    this.el.querySelector('#db-bg')?.addEventListener('input', (e) => this.updatePresetColor('background', val(e)));
-    this.el.querySelector('#db-fg')?.addEventListener('input', (e) => this.updatePresetColor('foreground', val(e)));
     this.q('#db-bright').addEventListener('input', (e) => settings.set('darkMode.brightness', Number(val(e))));
     this.q('#db-contrast').addEventListener('input', (e) => settings.set('darkMode.contrast', Number(val(e))));
     this.el.querySelectorAll<HTMLInputElement>('input[type=range]').forEach((r) =>

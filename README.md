@@ -33,8 +33,10 @@ via `kokoro-js` (on-device text-to-speech).
 ### Reading
 
 - **Opens PDFs automatically.** Any `.pdf` link or tab opens in sobelpdf. You can also
-  right-click → *Open in sobelpdf*, use the toolbar popup (paste a URL), press
-  `Alt+Shift+P` on a PDF tab, or drag a file onto the empty reader. Local files work
+  right-click → *Open in sobelpdf*, press `Alt+Shift+P` on a PDF tab, or drag a file
+  onto the empty reader. The toolbar popup is an on/off switch: off, PDFs open in the
+  browser's built-in viewer, and tabs already open in sobelpdf move there at the same
+  page (and come back when it's turned on), with no reload. Local files work
   once *Allow access to file URLs* is turned on for the extension.
 - **Three layouts:** continuous scroll, single page, and two-page spread (`l` cycles).
 - **Fit width, fit height, fit whole page, 100%**, plus zoom in/out. Zoom is animated on
@@ -69,7 +71,7 @@ via `kokoro-js` (on-device text-to-speech).
   easy on the eyes.
 - **Night-mode toolbar** (`Alt+Shift+D`): mode, theme, live brightness and contrast
   sliders, and image protection.
-- **The whole interface follows the theme:** toolbars, sidebar, menus, the Settings page
+- **The whole interface follows the theme:** toolbars, sidebar, menus, the Settings panel
   and the popup switch between light and dark with a gentle cross-fade.
 - **Sidebar thumbnails** are dark in dark mode too.
 
@@ -77,6 +79,8 @@ via `kokoro-js` (on-device text-to-speech).
 
 - **Tools:** highlight, underline, strikethrough, pen, box, circle, arrow, sticky note,
   text box, and image/signature stamp.
+- **Images:** select an image to move it, resize it from the corner (aspect kept; Shift
+  stretches) or crop it in a crop dialog. Each change is one undo step.
 - **Colour palette:** preset swatches tuned to the current theme (deep inks on paper,
   bright inks on a dark page, highlighter pastels), a hue slider and a shade slider, and
   a custom colour picker.
@@ -89,13 +93,18 @@ via `kokoro-js` (on-device text-to-speech).
   disappear on their own.
 - **Erasing:** eraser tool, middle-click to erase, and an erase menu for *what's in
   view*, *this page* or *everything*. Every erase can be undone.
-- **Undo / redo,** autosave per document, and **export to a new PDF** with every
-  annotation baked in (`Ctrl+S`).
+- **Undo / redo,** autosave per document, and a **Download** button: with annotations it
+  offers *with annotations* (a new PDF with every annotation baked in, `Ctrl+S`) or
+  *without* (the original file); with none, it downloads the original directly.
 
 ### Read aloud
 
-- **On-device neural voice** (Kokoro-82M, 7 voices) that runs offline once downloaded.
-  The browser's built-in voice is used while it downloads, or if you prefer it.
+- **Browser voice by default.** Press **Use Free TTS AI** on the read-aloud bar to
+  download the on-device neural voice (Kokoro-82M, 7 voices) once; it then runs offline.
+  The browser voice reads while it downloads. Press it again to switch back.
+- **Slow-CPU detection:** on the CPU, the first sentences are timed. If the voice can't
+  keep up with speech, sobelpdf switches to the browser voice and says so; pressing the
+  button again keeps the AI voice anyway.
 - **Runs on GPU or CPU** (choose in Settings). It works in a background worker, so the
   page never freezes. If the graphics card runs out of memory, it switches to the CPU
   automatically.
@@ -164,7 +173,7 @@ and `?` shows them in the reader.
 | Note · text box · stamp · eraser | `n` · `Shift+T` · `Shift+M` · `e` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` |
 | Erase this page / everything | `Shift+Del` / `Ctrl+Shift+Del` |
-| Export annotated PDF | `Ctrl+S` |
+| Download with annotations | `Ctrl+S` |
 | Read aloud play / pause | `Ctrl+Shift+U` (also the media play key) |
 | Previous / next sentence | `Ctrl+←` / `Ctrl+→` |
 | Slower / faster | `[` / `]` |
@@ -223,7 +232,8 @@ the permission justifications.
 ## Settings
 
 Open them with `Ctrl+,` or the gear on the toolbar: a panel slides in from the left
-inside the reader. The same settings are also on the extension's Options page. Settings are stored in
+inside the reader. The toolbar popup has a single on/off switch: off sends PDFs to the
+browser's built-in viewer. Settings are stored in
 `chrome.storage`, on this device by default or synced to your Chrome account if you
 choose. You can export and import them as JSON.
 
@@ -247,7 +257,7 @@ choose. You can export and import them as JSON.
   synced through your own Chrome account if you enable sync.
 - The **only network request** sobelpdf makes on its own is a one-time download of the
   open-source Kokoro voice model (about 80–330 MB) from Hugging Face. It happens only
-  when you first use the neural voice, and the model is cached afterwards. It is a data
+  after you press *Use Free TTS AI*, and the model is cached afterwards. It is a data
   file; no code is downloaded. Everything else is bundled with the extension.
 - No analytics, no tracking, no accounts.
 
@@ -275,10 +285,10 @@ src/
     kokoroWorker.ts  Neural voice in a worker (GPU or CPU); kokoroClient.ts is its handle
   ui/
     dock.ts          The toolbar slot: main toolbar + sub-toolbars with the roll animation
-    settingsView.ts  The settings UI (mounted in settingsDrawer.ts and on the Options page)
+    settingsView.ts  The settings UI (mounted in settingsDrawer.ts)
     toolbar.ts  annotationBar.ts  displayPanel.ts (night mode)  sidebarPanel.ts
     colorPicker.ts  commandPalette.ts  tooltip.ts  motion.ts  icons.ts (inline SVG)
-    settings.ts/.html/.css  popup.ts/.html
+    popup.ts/.html   The on/off switch
   background/
     service-worker.ts  PDF redirect rule, context menu, keyboard command, popup messages
   shim/node-empty.ts Stubs Node built-ins that kokoro-js imports on an unused server path

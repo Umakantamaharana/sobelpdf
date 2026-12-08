@@ -21,7 +21,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         viewer: 'src/viewer/viewer.html',
-        settings: 'src/ui/settings.html',
         popup: 'src/ui/popup.html',
       },
     },

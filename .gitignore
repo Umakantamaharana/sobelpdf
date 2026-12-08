@@ -14,3 +14,6 @@ dist/
 
 # release packages (npm run build → zip of dist/)
 *.zip
+
+# website repo (separate git repo, mirrored into website/)
+sobelpdf-chrome-extension/

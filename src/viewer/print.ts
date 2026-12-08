@@ -6,19 +6,45 @@
  * Calling `window.print()` directly would print blank evicted pages, dark
  * inverted pages, and fixed UI overlays.
  *
- * Instead, `printDocument()` renders every page into a hidden `#print-container`
- * at 150 DPI (`intent: 'print'`), composites annotations onto each print canvas
- * in paper colours, activates `body.is-printing`, calls `window.print()`, and
- * frees the print canvases on `afterprint`.
+ * Instead, `printDocument()` renders each page in turn into ONE scratch canvas
+ * at 150 DPI (`intent: 'print'`, the page's own /Rotate plus the user's
+ * rotation), composites annotations onto it in paper colours, and encodes it
+ * to a JPEG blob shown by an `<img>` in a hidden `#print-container` (the same
+ * approach as pdf.js's viewer). Memory stays at about one page bitmap however
+ * long the document is. A progress panel (page i / n, Cancel, Esc) is updated
+ * on every page; screen rendering is paused meanwhile. Then `body.is-printing`
+ * is set, `window.print()` runs, and `afterprint` revokes the blobs.
+ *
+ * Chrome's own Print (⋮ menu) bypasses all this and would print the live
+ * screen, where off-screen pages are blank. `installPrintGuard()` catches that:
+ * the native preview shows a one-line notice instead, and when it closes the
+ * full pipeline runs and reopens the print dialog with every page.
  */
 
 import { PDFViewer } from './pdfViewer';
 import { AnnotationManager } from './annotations';
+import { dismiss } from '../ui/motion';
 
 /** 150 DPI relative to pdf.js's 72 DPI base scale. */
 const PRINT_SCALE = 150 / 72;
+/** Cap for one page's longest bitmap edge (huge posters / drawings). */
+const MAX_EDGE_PX = 4096;
 
 let printing = false;
+let cancelRequested = false;
+let currentTask: { cancel(): void } | null = null;
+
+/** True while a print is being prepared (Esc cancels it). */
+export function isPreparingPrint(): boolean {
+  return printing;
+}
+
+/** Abort the print being prepared, if any. */
+export function cancelPrint(): void {
+  if (!printing) return;
+  cancelRequested = true;
+  currentTask?.cancel();
+}
 
 function getPrintContainer(): HTMLDivElement {
   let el = document.getElementById('print-container') as HTMLDivElement | null;
@@ -30,17 +56,61 @@ function getPrintContainer(): HTMLDivElement {
   return el;
 }
 
-function cleanupPrint(container: HTMLDivElement): void {
-  document.body.classList.remove('is-printing');
-  container.querySelectorAll('canvas').forEach((c) => {
-    c.width = 0;
-    c.height = 0;
+function freeContainer(container: HTMLDivElement): void {
+  container.querySelectorAll('img').forEach((img) => {
+    if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
   });
   container.replaceChildren();
-  printing = false;
 }
 
-/** Render all pages into `#print-container`, invoke `window.print()`, then free bitmaps. */
+/** Glass panel: "Preparing to print · i / n", a bar, and Cancel. */
+function buildProgress(total: number): { el: HTMLDivElement; set(done: number): void } {
+  const el = document.createElement('div');
+  el.className = 'print-progress';
+  el.setAttribute('role', 'status');
+  const label = document.createElement('div');
+  label.className = 'print-progress-label';
+  const bar = document.createElement('div');
+  bar.className = 'print-progress-bar';
+  const fill = document.createElement('div');
+  fill.className = 'print-progress-fill';
+  bar.appendChild(fill);
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'print-progress-cancel';
+  cancel.textContent = 'Cancel';
+  cancel.title = 'Stop preparing the print (Esc)';
+  cancel.addEventListener('click', cancelPrint);
+  el.append(label, bar, cancel);
+  document.body.appendChild(el);
+  const set = (done: number) => {
+    label.textContent = `Preparing to print · ${done} / ${total}`;
+    fill.style.width = `${Math.round((done / total) * 100)}%`;
+  };
+  set(0);
+  return { el, set };
+}
+
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) =>
+    // JPEG, not PNG: Chrome's print engine embeds JPEG data as-is, while every
+    // PNG page is decoded and re-compressed — measured 5–12× slower print
+    // preview on large documents (546 pages: 4.3 s vs 21.8 s).
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode page'))), 'image/jpeg', 0.92),
+  );
+}
+
+function loadImage(img: HTMLImageElement, url: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error('Could not load page image'));
+    img.src = url;
+  });
+}
+
+/** Render all pages into `#print-container`, invoke `window.print()`, then free them. */
 export async function printDocument(
   pdf: PDFViewer,
   annot: AnnotationManager,
@@ -54,58 +124,113 @@ export async function printDocument(
   }
 
   printing = true;
+  cancelRequested = false;
   const container = getPrintContainer();
-  container.replaceChildren();
-
+  freeContainer(container);
   const total = doc.numPages;
-  const rotation = pdf.state.rotation;
-  if (total > 3) toast(`Preparing print (1 / ${total})…`);
+  const progress = buildProgress(total);
+  const scratch = document.createElement('canvas');
+  pdf.setRenderingPaused(true);
+
+  const finish = () => {
+    document.body.classList.remove('is-printing');
+    freeContainer(container);
+    scratch.width = 0;
+    scratch.height = 0;
+    currentTask = null;
+    printing = false;
+    pdf.setRenderingPaused(false);
+  };
 
   try {
+    await nextFrame(); // let the panel paint before the first heavy render
     for (let pageNum = 1; pageNum <= total; pageNum++) {
-      // Abort cleanly if the document was closed or swapped mid-preparation.
-      if (pdf.getDocument() !== doc) {
-        cleanupPrint(container);
-        return;
-      }
-
-      if (total > 10 && pageNum > 1 && pageNum % 10 === 0) {
-        toast(`Preparing print (${pageNum} / ${total})…`);
-      }
+      // Abort cleanly if cancelled, or the document was closed or swapped.
+      if (cancelRequested || pdf.getDocument() !== doc) break;
 
       const page = await doc.getPage(pageNum);
+      const rotation = (page.rotate + pdf.state.rotation) % 360;
       const vpUnrot = page.getViewport({ scale: 1, rotation: 0 });
-      const vpPrint = page.getViewport({ scale: PRINT_SCALE, rotation });
+      const longest = Math.max(vpUnrot.width, vpUnrot.height);
+      const scale = Math.min(PRINT_SCALE, MAX_EDGE_PX / longest);
+      const vpPrint = page.getViewport({ scale, rotation });
 
-      const sheet = document.createElement('div');
-      sheet.className = 'print-sheet';
-
-      const canvas = document.createElement('canvas');
-      canvas.className = 'print-canvas';
-      canvas.width = Math.max(1, Math.round(vpPrint.width));
-      canvas.height = Math.max(1, Math.round(vpPrint.height));
-
-      const ctx = canvas.getContext('2d', { alpha: false })!;
-      const sx = canvas.width / vpPrint.width;
-      const sy = canvas.height / vpPrint.height;
-      await page.render({
+      scratch.width = Math.max(1, Math.round(vpPrint.width));
+      scratch.height = Math.max(1, Math.round(vpPrint.height));
+      const ctx = scratch.getContext('2d', { alpha: false })!;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, scratch.width, scratch.height);
+      const sx = scratch.width / vpPrint.width;
+      const sy = scratch.height / vpPrint.height;
+      const task = page.render({
         canvasContext: ctx,
         viewport: vpPrint,
         intent: 'print',
         transform: sx !== 1 || sy !== 1 ? [sx, 0, 0, sy, 0, 0] : undefined,
-      }).promise;
+      });
+      currentTask = task;
+      await task.promise;
+      currentTask = null;
+      if (cancelRequested) break;
 
-      await annot.drawPageToCanvas(pageNum, canvas, rotation, vpUnrot.width, vpUnrot.height);
-      sheet.appendChild(canvas);
+      await annot.drawPageToCanvas(pageNum, scratch, rotation, vpUnrot.width, vpUnrot.height);
+      const blob = await canvasToBlob(scratch);
+      const url = URL.createObjectURL(blob);
+      const sheet = document.createElement('div');
+      sheet.className = 'print-sheet';
+      const img = document.createElement('img');
+      img.className = 'print-canvas';
+      img.alt = '';
+      await loadImage(img, url);
+      sheet.appendChild(img);
       container.appendChild(sheet);
+      // Free the page's parsed resources unless it is also shown on screen.
+      if (!pdf.getPageCanvas(pageNum)) page.cleanup();
+
+      progress.set(pageNum);
+      await nextFrame(); // keep the UI (counter, Cancel) responsive
     }
 
+    dismiss(progress.el);
+    if (cancelRequested || pdf.getDocument() !== doc) {
+      finish();
+      if (cancelRequested) toast('Print cancelled');
+      return;
+    }
+    scratch.width = 0;
+    scratch.height = 0;
     document.body.classList.add('is-printing');
-    window.addEventListener('afterprint', () => cleanupPrint(container), { once: true });
+    window.addEventListener('afterprint', finish, { once: true });
     window.print();
-  } catch (err) {
+  } catch (err: any) {
+    dismiss(progress.el);
+    finish();
+    if (cancelRequested || err?.name === 'RenderingCancelledException') {
+      toast('Print cancelled');
+      return;
+    }
     console.error('Print failed:', err);
-    cleanupPrint(container);
     toast('Could not prepare document for printing');
   }
+}
+
+/** Route the browser's own Print command through `printDocument` (see header). */
+export function installPrintGuard(
+  pdf: PDFViewer,
+  annot: AnnotationManager,
+  toast: (msg: string) => void,
+): void {
+  let intercepted = false;
+  window.addEventListener('beforeprint', () => {
+    if (printing || !pdf.getDocument()) return; // our own pipeline, or nothing open
+    intercepted = true;
+    document.body.classList.add('native-print');
+  });
+  window.addEventListener('afterprint', () => {
+    if (!intercepted) return;
+    intercepted = false;
+    document.body.classList.remove('native-print');
+    toast('Preparing every page for printing…');
+    void printDocument(pdf, annot, toast);
+  });
 }

@@ -8,7 +8,9 @@
  * Night mode's on/off button and its settings button sit together in one pill
  * so it's clear the second one belongs to night mode. Toggle buttons show an
  * animated on/off state; the fit button flips between fit width and fit page
- * (like Edge) and shows the mode it will switch to.
+ * (like Edge) and shows the mode it will switch to. Download opens a small
+ * menu (with / without annotations) when the document has annotations, and
+ * downloads the original directly when it has none (`file.download`).
  */
 
 import { CommandRegistry } from '../core/commands';
@@ -67,7 +69,8 @@ const GROUPS: Group[] = [
   },
   { key: 'read', label: 'Read aloud', buttons: [{ cmd: 'tts.playPause', ico: 'volume-2', title: 'Read aloud (Ctrl+Shift+U)' }] },
   { key: 'find', label: 'Find', buttons: [{ cmd: 'search.open', ico: 'search', title: 'Find (Ctrl+F)' }] },
-  { key: 'save', label: 'Save', buttons: [{ cmd: 'annot.export', ico: 'save', title: 'Save a copy with annotations (Ctrl+S)' }] },
+  // Key stays 'save' (persisted in ui.toolbarItems); the button is Download.
+  { key: 'save', label: 'Download', buttons: [{ cmd: 'file.download', ico: 'download', title: 'Download PDF' }] },
   { key: 'print', label: 'Print', buttons: [{ cmd: 'file.print', ico: 'printer', title: 'Print (Ctrl+P)' }] },
   { key: 'copyUrl', label: 'Copy link', buttons: [{ cmd: 'file.copyUrl', ico: 'link', title: 'Copy PDF link (Ctrl+Shift+C)' }] },
   { key: 'fullscreen', label: 'Full screen', buttons: [{ cmd: 'view.presentation', ico: 'maximize', title: 'Full screen (F5)' }] },
@@ -201,6 +204,76 @@ export class Toolbar {
     document.body.classList.toggle('distraction-free', ui.distractionFree);
     if (this.menu) this.renderMenu();
   }
+
+  // ---- Download menu -------------------------------------------------------
+
+  private dlMenu: HTMLDivElement | null = null;
+  /** When a press on the Download button closed the menu, its click must not reopen it. */
+  private dlClosedAt = 0;
+
+  /** Two choices above the Download button (or centred if it's hidden). */
+  openDownloadMenu(): void {
+    if (this.dlMenu) return this.closeDownloadMenu();
+    if (performance.now() - this.dlClosedAt < 400) return;
+    const m = document.createElement('div');
+    m.className = 'menu-pop tb-menu dl-menu';
+    m.setAttribute('role', 'menu');
+    m.innerHTML = `
+      <button class="menu-item" role="menuitem" data-cmd="annot.export"><span class="menu-ico">${icon('square-pen')}</span><span>With annotations</span><kbd>Ctrl+S</kbd></button>
+      <button class="menu-item" role="menuitem" data-cmd="file.downloadOriginal"><span class="menu-ico">${icon('download')}</span><span>Without annotations</span></button>`;
+    m.addEventListener('click', (e) => {
+      const cmd = (e.target as Element).closest<HTMLElement>('[data-cmd]')?.dataset.cmd;
+      if (!cmd) return;
+      this.closeDownloadMenu();
+      void this.registry.dispatch(cmd);
+    });
+    document.body.appendChild(m);
+    this.dlMenu = m;
+
+    const btn = this.buttons.get('file.download');
+    const r = btn && btn.offsetParent && dock().top() === 'main' ? btn.getBoundingClientRect() : null;
+    const left = settings.get<string>('ui.toolbarPosition') === 'left';
+    let x: number, y: number;
+    if (!r) {
+      x = (window.innerWidth - m.offsetWidth) / 2;
+      y = window.innerHeight - m.offsetHeight - 90;
+    } else if (left) {
+      x = r.right + 12;
+      y = r.top + r.height / 2 - m.offsetHeight / 2;
+    } else {
+      x = r.left + r.width / 2 - m.offsetWidth / 2;
+      y = r.top - m.offsetHeight - 12;
+    }
+    m.style.left = `${Math.round(Math.min(window.innerWidth - m.offsetWidth - 8, Math.max(8, x)))}px`;
+    m.style.top = `${Math.round(Math.min(window.innerHeight - m.offsetHeight - 8, Math.max(8, y)))}px`;
+    m.style.transformOrigin = left ? 'left center' : 'bottom center';
+    m.querySelector<HTMLButtonElement>('.menu-item')?.focus({ preventScroll: true });
+    setTimeout(() => {
+      document.addEventListener('pointerdown', this.onDlOutside, true);
+      document.addEventListener('keydown', this.onDlKey, true);
+    });
+  }
+
+  private closeDownloadMenu(): void {
+    document.removeEventListener('pointerdown', this.onDlOutside, true);
+    document.removeEventListener('keydown', this.onDlKey, true);
+    dismiss(this.dlMenu);
+    this.dlMenu = null;
+  }
+
+  private onDlOutside = (e: PointerEvent) => {
+    const t = e.target as Node;
+    const btn = this.buttons.get('file.download');
+    if (this.dlMenu?.contains(t)) return;
+    if (btn?.contains(t)) this.dlClosedAt = performance.now();
+    this.closeDownloadMenu();
+  };
+  private onDlKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      this.closeDownloadMenu();
+    }
+  };
 
   // ---- ⋯ menu --------------------------------------------------------------
 

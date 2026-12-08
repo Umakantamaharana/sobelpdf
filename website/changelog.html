@@ -16,28 +16,34 @@
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <link rel="icon" href="favicon.png" type="image/png" />
-  <link rel="icon" href="assets/mark-small.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
-  <link rel="manifest" href="site.webmanifest" />
-  <link rel="stylesheet" href="assets/style.css" />
+  <link rel="icon" href="/favicon.png" type="image/png" />
+  <link rel="icon" href="/assets/mark-small.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="stylesheet" href="/assets/style.css" />
   <script>document.documentElement.classList.add('js');try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-  <script src="assets/site.js" defer></script>
+  <script src="/assets/site.js" defer></script>
+  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-MZTN63C8"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+  </script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="wrap">
-      <a class="brand" href="index.html" aria-label="sobelpdf home"><img src="assets/mark.svg" alt="" width="30" height="30" /><span><b>sobel</b><span>pdf</span></span></a>
+      <a class="brand" href="/" aria-label="sobelpdf home"><img src="/assets/mark.svg" alt="" width="30" height="30" /><span><b>sobel</b><span>pdf</span></span></a>
       <button class="menu-btn" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <nav class="nav" aria-label="Main">
-        <a href="index.html#features">Features</a>
-        <a href="guide.html">Guide</a>
-        <a href="guide.html#shortcuts">Shortcuts</a>
-        <a href="index.html#faq">FAQ</a>
-        <a href="support.html">Support</a>
+        <a href="/#features">Features</a>
+        <a href="/guide.html">Guide</a>
+        <a href="/guide.html#shortcuts">Shortcuts</a>
+        <a href="/#faq">FAQ</a>
+        <a href="/support.html">Support</a>
         <button class="theme-btn" type="button" aria-label="Toggle theme"></button>
-        <a class="btn btn-primary btn-sm" data-store-link data-pending-label="Get sobelpdf" href="index.html#install"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="M21.17 8H12M3.95 6.06 8.54 14M10.88 21.94 15.46 14"/></svg><span data-label>Add to Chrome</span></a>
+        <a class="btn btn-primary btn-sm" data-store-link data-pending-label="Get sobelpdf" href="/#install"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="M21.17 8H12M3.95 6.06 8.54 14M10.88 21.94 15.46 14"/></svg><span data-label>Add to Chrome</span></a>
       </nav>
     </div>
   </header>
@@ -46,11 +52,67 @@
     <div class="wrap doc">
       <nav class="toc" aria-label="Releases">
         <p>Releases</p>
+        <a href="#v1-0-2">1.0.2 — faster, smarter</a>
+        <a href="#v1-0-1">1.0.1 — printing &amp; more PDFs</a>
         <a href="#v1-0-0">1.0.0 — first release</a>
       </nav>
       <article class="prose">
         <h1>What's new</h1>
-        <p>Release notes for every version of sobelpdf. Have an idea for the next one? <a href="support.html#suggest">Suggest it</a>.</p>
+        <p>Release notes for every version of sobelpdf. Have an idea for the next one? <a href="/support.html#suggest">Suggest it</a>.</p>
+
+        <h2 id="v1-0-2">1.0.2 <span class="updated" style="font-weight:400">· December 2026</span></h2>
+        <p>Big documents feel instant, tricky websites open, and you decide when the AI voice downloads.</p>
+        <h3>Simpler control</h3>
+        <ul>
+          <li>The toolbar popup is now a single on/off switch. Turn it off and open PDFs move to Chrome's own viewer straight away; turn it on and they come back, with no reload.</li>
+          <li>All settings live in the reader's settings panel (the separate options page is gone).</li>
+        </ul>
+        <h3>Toolbar</h3>
+        <ul>
+          <li>A <b>Download</b> button: with annotations, choose to download with or without them; without any, it downloads the original straight away.</li>
+          <li>A <b>Search</b> button on the toolbar, the same as <kbd>Ctrl</kbd>+<kbd>F</kbd>.</li>
+        </ul>
+        <h3>Speed</h3>
+        <ul>
+          <li>Large PDFs open as fast as small ones: pages are sized in the background and drawn nearest-first, and pages you scroll past are skipped.</li>
+          <li>Zooming re-fits the text layer instead of rebuilding it; thumbnails no longer compete with the page you're reading.</li>
+          <li>Pages stored rotated (common in scans) now show the right way up and at full height.</li>
+        </ul>
+        <h3>Opening PDFs</h3>
+        <ul>
+          <li>Sites that ask you to verify you're human (ScienceDirect, ResearchGate and others) now open: pass the check once and the PDF lands in sobelpdf.</li>
+          <li>Publisher PDFs that need to know which page you came from download correctly.</li>
+          <li>Clear help for local files, including OneDrive on Windows: retry, choose the file, or turn on file access in one click.</li>
+        </ul>
+        <h3>Annotations</h3>
+        <ul>
+          <li>Images and signatures can now be resized (drag the corner, Shift to stretch) and cropped, with Crop and Delete buttons on the selected image. All undoable.</li>
+        </ul>
+        <h3>Night mode</h3>
+        <ul>
+          <li>Protected images show their original colours instantly, with no fade, and pages keep a visible edge in the dark.</li>
+          <li>No more light flashes while scrolling quickly through a document in night mode.</li>
+          <li>The rarely used "Custom colours" mode was removed; it now uses Smart invert.</li>
+        </ul>
+        <h3>Read aloud</h3>
+        <ul>
+          <li>Reads with your browser's voice by default. Click <b>Use Free TTS AI</b> to download the natural voice, only when you want it.</li>
+          <li>On computers too slow to run the AI voice smoothly, sobelpdf notices and switches back to the browser voice (you can still turn it on).</li>
+        </ul>
+        <h3>Printing</h3>
+        <ul>
+          <li>Prints large documents with a progress counter and Cancel, using far less memory and about five times faster.</li>
+          <li>Printing from Chrome's menu now includes every page and every annotation.</li>
+        </ul>
+
+        <h2 id="v1-0-1">1.0.1 <span class="updated" style="font-weight:400">· December 2026</span></h2>
+        <ul>
+          <li>A dedicated print pipeline: sharp pages, annotations included, always on white paper.</li>
+          <li>Opens PDFs whose address doesn't end in .pdf, such as arXiv and IEEE Xplore.</li>
+          <li>A download progress bar while a PDF loads.</li>
+          <li>A compact read-aloud orb that expands on hover.</li>
+          <li>The document's title in the browser tab, and Copy PDF link (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>).</li>
+        </ul>
 
         <h2 id="v1-0-0">1.0.0 <span class="updated" style="font-weight:400">· November 2026</span></h2>
         <p>The first public release.</p>
@@ -83,34 +145,34 @@
     <div class="wrap">
       <div class="foot-grid">
         <div>
-          <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="30" height="30" /><span><b>sobel</b><span>pdf</span></span></a>
+          <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30" /><span><b>sobel</b><span>pdf</span></span></a>
           <p style="margin:12px 0 0;max-width:30em">A fast, private PDF reader and annotator for Chrome. Your documents never leave your device.</p>
         </div>
         <div>
           <h4>Product</h4>
-          <a href="index.html#features">Features</a>
-          <a href="index.html#install">Install</a>
-          <a href="changelog.html">What's new</a>
-          <a href="index.html#faq">FAQ</a>
+          <a href="/#features">Features</a>
+          <a href="/#install">Install</a>
+          <a href="/changelog.html">What's new</a>
+          <a href="/#faq">FAQ</a>
         </div>
         <div>
           <h4>Help</h4>
-          <a href="guide.html">User guide</a>
-          <a href="guide.html#shortcuts">Keyboard shortcuts</a>
-          <a href="guide.html#troubleshooting">Troubleshooting</a>
-          <a href="support.html#suggest">Report a bug</a>
+          <a href="/guide.html">User guide</a>
+          <a href="/guide.html#shortcuts">Keyboard shortcuts</a>
+          <a href="/guide.html#troubleshooting">Troubleshooting</a>
+          <a href="/support.html#suggest">Report a bug</a>
         </div>
         <div>
           <h4>Project</h4>
-          <a href="support.html">Sponsor</a>
-          <a href="support.html#suggest">Suggest a feature</a>
-          <a href="privacy.html">Privacy policy</a>
+          <a href="/support.html">Sponsor</a>
+          <a href="/support.html#suggest">Suggest a feature</a>
+          <a href="/privacy.html">Privacy policy</a>
           <a data-contact data-subject="Hello from the sobelpdf website" href="mailto:stirixoofficial@gmail.com">Contact</a>
         </div>
       </div>
       <div class="foot-bottom">
         <span>© <span data-year>2026</span> sobelpdf by Stirixo · Made by Umakanta Maharana</span>
-        <span>This website uses no cookies, analytics or trackers.</span>
+        <span>The sobelpdf extension uses no trackers. This site uses Google Tag Manager.</span>
       </div>
     </div>
   </footer>

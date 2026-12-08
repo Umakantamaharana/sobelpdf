@@ -93,8 +93,8 @@ check behaviour, load `dist/` unpacked in `chrome://extensions`.
   mirrored on `body[data-toolbar]` for popovers and tooltips (they open beside a left
   bar).
 - **Settings UI** lives in `ui/settingsView.ts` (`mountSettings(root)`, scoped to its
-  root). It is shown in the reader by `ui/settingsDrawer.ts` and on the Options page by
-  `ui/settings.ts`. Add controls to `SECTIONS` there; both places update.
+  root). It is shown in the reader by `ui/settingsDrawer.ts` (there is no Options page;
+  the popup is only the on/off switch, `general.enabled`). Add controls to `SECTIONS`.
 - **Theme:** `darkmode.ts` toggles `body.lumen-dark`, and every UI colour is a CSS token
   that switches with it (`viewer.css` / `settings.css` / popup).
 
@@ -139,6 +139,9 @@ Annotations are stored **independently of scale**:
   colours, per theme (`annotation.colors.light|dark`).
 - **Text marks** take their boxes from text-node ranges only (`textRects`), merged per
   line. Don't use `range.getClientRects()` directly; it doubles the boxes.
+- **Images (stamps)** are a `.annot-stamp` frame (img + resize handle + Crop/Delete bar).
+  Crop rewrites `dataUrl` and `box`, so the stored shape never changes. In-place edits
+  are `UndoOp` kind `edit` (before/after snapshots).
 - **Export** (`exportPdf`) uses pdf-lib and flips Y (pdf.js is top-left origin, pdf-lib
   bottom-left). Text boxes and notes use the closest standard font.
 
@@ -157,6 +160,9 @@ Annotations are stored **independently of scale**:
   - The browser voice is used while loading or if the neural voice fails.
 - **Look-ahead buffer** (`fillBuffer`, `tts.lookahead`): one clip at a time, keyed by
   voice|speed|text, cleared on stop and on speed changes.
+- **CPU speed check** (`noteCpuSpeed`): non-overlapping `wasm` clips are timed. If it is
+  slower than real time, the AI voice is turned off once (`tts.cpuCheck` =
+  `pending` → `slow`; the user re-enabling it → `keep`).
 - **`src/shim/node-empty.ts`** stubs `fs/promises` and `path` (aliased in
   `vite.config.ts`) because kokoro-js imports them on an unused server code path.
 
