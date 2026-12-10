@@ -1,6 +1,6 @@
 {
   "name": "@sobelpdf/desktop",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "description": "sobelpdf desktop app (Windows, macOS, Linux): Electron around apps/web/dist.",

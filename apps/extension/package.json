@@ -1,6 +1,6 @@
 {
   "name": "@sobelpdf/extension",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "description": "sobelpdf Chrome / Edge extension (Manifest V3).",

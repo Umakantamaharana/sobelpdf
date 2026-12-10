@@ -1,0 +1,174 @@
+# Builds every installable sobelpdf package and publishes them as a GitHub Release.
+# Trigger: push a tag like v1.0.3 (a tag with a hyphen, v1.1.0-beta.1, becomes a
+# pre-release), or "Run workflow" with an existing tag. Notes come from
+# docs/releases/<tag>.md when it exists, else GitHub's generated notes.
+#
+# Asset names carry no version (see apps/desktop/electron-builder.yml), so
+# https://github.com/Umakantamaharana/sobelpdf/releases/latest/download/<name> is a
+# stable link; the website's Download page uses it.
+#
+# Secrets (repo → Settings → Secrets and variables → Actions):
+#   GOOGLE_DESKTOP_CLIENT_ID / GOOGLE_DESKTOP_CLIENT_SECRET  desktop Drive sync (optional)
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD                  APK signing (upload key)
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and release (e.g. v1.0.3)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+            files: apps/desktop/release/sobelpdf-windows-x64-setup.exe
+          - os: macos-latest
+            target: --mac
+            files: apps/desktop/release/sobelpdf-macos-*.dmg
+          - os: ubuntu-latest
+            target: --linux
+            files: |
+              apps/desktop/release/sobelpdf-linux-x86_64.AppImage
+              apps/desktop/release/sobelpdf-linux-amd64.deb
+              apps/desktop/release/sobelpdf-linux-x86_64.rpm
+              apps/desktop/release/sobelpdf-linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false' # no code signing yet
+      GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+      GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: rpm tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm run build:web
+      - name: Package
+        working-directory: apps/desktop
+        run: npx vite build && npx electron-builder ${{ matrix.target }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # the Capacitor CLI needs Node >= 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm run build:web
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE" || { echo "::error::ANDROID_KEYSTORE_BASE64 is not set"; exit 1; }
+          dir="$RUNNER_TEMP/signing"; mkdir -p "$dir"
+          echo "$KEYSTORE" | base64 -d > "$dir/upload.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$dir/upload.jks" "$STORE_PW" "$ALIAS" "$KEY_PW" > "$dir/signing.properties"
+          echo "SOBELPDF_SIGNING=$dir/signing.properties" >> "$GITHUB_ENV"
+      - name: Build APK
+        working-directory: apps/android
+        run: npx cap sync android && cd android && ./gradlew --no-daemon assembleRelease
+      - name: Rename
+        run: cp apps/android/android/app/build/outputs/apk/release/app-release.apk sobelpdf-android.apk
+      - name: Remove signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: sobelpdf-android.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --onnxruntime-node-install-cuda=skip
+      - run: npm run build
+      - name: Zip
+        run: cd apps/extension/dist && zip -qr "$GITHUB_WORKSPACE/sobelpdf-extension.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension
+          path: sobelpdf-extension.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [desktop, android, extension]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${TAG#v}"
+          args=(--title "sobelpdf $version" --verify-tag)
+          if [ -f "docs/releases/$TAG.md" ]; then args+=(--notes-file "docs/releases/$TAG.md"); else args+=(--generate-notes); fi
+          case "$TAG" in *-*) args+=(--prerelease);; *) args+=(--latest);; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" "${args[@]}" out/*
+          fi

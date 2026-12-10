@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "sobelpdf",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Fast, private PDF reader: smooth zoom, dark mode, annotations, working links and an on-device read-aloud voice.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA+qpf31q8TBlvSEzISwZW2bAWKBax13VFGI9hQ4Lst1T8YMtr8lzLCW7Vi0I09qYWOmw07yH/gOXjC4apwUfkhv23QxuRdoDJTFxs7VzsyOnSMMfkLfckgh6nrk+g37r36suNQxXIQJ7FawpqNx1CspyQwAdrIxD7ts3RZmcUXwcJ/T5cVIS8ncZmVH4jST2qmvD7C8xxTRBnK2y+DFl6ZC+oJnqICvYrqyBuzDmiJyRwWwGZfu4I3y82ALrP+dIof/qrZRZMU1x2zIWWuFJD4FYQgef8rvXieytWi8wL7PN36iXXVp/suEuSBrEXEcffOTVsr9J/VAHyl4MWBgL8VwIDAQAB",

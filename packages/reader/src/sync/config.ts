@@ -16,9 +16,9 @@ export const GOOGLE_WEB_CLIENT_ID: string =
  * While the Google project is in "Testing" (only listed test users can sign
  * in), sync stays hidden unless this browser opted in by opening the app once
  * with `?sync-preview=1` (`?sync-preview=0` opts out). Set to true once Google
- * has verified the app.
+ * has verified the app. (Public since 10 December 2026.)
  */
-export const SYNC_PUBLIC = false;
+export const SYNC_PUBLIC = true;
 
 /**
  * openid/email/profile: show who is signed in.

@@ -30,6 +30,8 @@ linux:
   category: Office
   icon: build/icons
   executableName: sobelpdf
+  # Default for Linux targets (used by tar.gz); deb, rpm and AppImage override it below.
+  artifactName: sobelpdf-linux-x64.${ext}
   synopsis: Read, annotate and listen to PDFs
   description: A fast, private PDF reader. Annotate, search and read aloud. Your files never leave your computer.
   maintainer: Umakanta Maharana <umakantamaharana70@gmail.com>
@@ -37,16 +39,20 @@ linux:
   desktop:
     entry:
       StartupWMClass: sobelpdf
+# Artifact names carry no version: GitHub Releases' latest/download/<name> then always
+# points at the newest build (the website's Download page relies on these names). x64 only.
 deb:
   packageCategory: text
+  artifactName: sobelpdf-linux-amd64.deb
 rpm:
   packageCategory: Applications/Office
+  artifactName: sobelpdf-linux-x86_64.rpm
 appImage:
-  artifactName: sobelpdf-${version}-${arch}.AppImage
+  artifactName: sobelpdf-linux-x86_64.AppImage
 win:
   target: [nsis]
   icon: build/icon.png
-  artifactName: sobelpdf-setup-${version}.${ext}
+  artifactName: sobelpdf-windows-x64-setup.${ext}
 nsis:
   oneClick: false
   perMachine: false
@@ -59,4 +65,4 @@ mac:
   category: public.app-category.productivity
   icon: build/icon.png
   identity: null
-  artifactName: sobelpdf-${version}-${arch}.${ext}
+  artifactName: sobelpdf-macos-${arch}.${ext}

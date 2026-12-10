@@ -50,7 +50,9 @@ npm run android:apk # build:web, cap sync, Gradle debug APK (needs `source ~/And
 npm run desktop:start # build:web, then run the desktop app from source
 npm run desktop:dist  # build:web, then Linux AppImage/deb/rpm/tar.gz → apps/desktop/release
                     # (rpm needs `source ~/.local/opt/rpm/env.sh`; Windows/macOS: the
-                    # "Desktop app" GitHub Actions workflow)
+                    # Release workflow below)
+git tag v1.2.3 && git push origin v1.2.3   # Release workflow: every package → GitHub
+                    # Release (version-free asset names; see "Making a release" in HANDOFF.md)
 VITE_GOOGLE_WEB_CLIENT_ID=<id> npm run build:web   # web build with Drive sync turned on
 npm run typecheck   # tsc --noEmit only (one tsconfig at the root covers every package)
 npm run dev         # extension, vite build --watch
@@ -143,7 +145,7 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
 
 - **Google Drive sync** (`sync/`, opt-in, every shell). `platform.auth` (`CloudAuth`)
   is the shell's Google sign-in; null when that shell has no client configured, and then
-  no sync UI shows. While `SYNC_PUBLIC` (`sync/config.ts`) is false the web app shows it
+  no sync UI shows. If `SYNC_PUBLIC` (`sync/config.ts`) is false the web app shows it
   only after `?sync-preview=1`. `platform/index.ts` picks the implementation:
   - extension → `extensionAuth()` (`sync/authNative.ts`): `chrome.identity.launchWebAuthFlow`,
     implicit token with the Web client, redirect `https://<id>.chromiumapp.org/`, silent

@@ -364,6 +364,44 @@ be renamed at any time.
 
 ---
 
+## Making a release (GitHub Releases + website downloads)
+
+Every installable package is built by `.github/workflows/release.yml` and published as a
+GitHub Release of `Umakantamaharana/sobelpdf` (public). The website's
+`download.html` and `releases.html` (website repo, `assets/downloads.js`,
+`api/releases.mjs`) read those releases; their buttons link to
+`https://github.com/Umakantamaharana/sobelpdf/releases/latest/download/<asset>`, so asset
+names never contain a version: `sobelpdf-windows-x64-setup.exe`,
+`sobelpdf-macos-{arm64,x64}.dmg`, `sobelpdf-linux-x86_64.AppImage`,
+`sobelpdf-linux-amd64.deb`, `sobelpdf-linux-x86_64.rpm`, `sobelpdf-linux-x64.tar.gz`,
+`sobelpdf-android.apk`, `sobelpdf-extension.zip`, `SHA256SUMS.txt`. Renaming one breaks the
+website: change `electron-builder.yml`, `release.yml`, `download.html` and `downloads.js`
+together.
+
+1. Bump the version: `npm version <x.y.z> --no-git-tag-version --workspaces
+   --include-workspace-root`, and `version` in `apps/extension/manifest.json`.
+2. Write `docs/releases/v<x.y.z>.md` (GitHub markdown, shown on the release and on the
+   website's Releases page) and a plain-language entry in the website's `changelog.html`.
+3. Commit, push, then `git tag v<x.y.z> && git push origin v<x.y.z>`. A tag with a hyphen
+   (`v1.1.0-beta.1`) becomes a pre-release and is never "latest".
+4. Watch Actions → Release (about 15 minutes). Jobs: desktop (Windows, macOS, Linux),
+   android (signed APK), extension (zip), publish. Rerun with "Run workflow" + the tag; an
+   existing release gets its files replaced.
+5. Check the release has all 10 files, then the website's Download page (its API caches for
+   10 minutes).
+6. Separately: upload `sobelpdf-extension.zip` to the Chrome Web Store, and the Play bundle
+   (`npm run android:aab`) to Play Console.
+
+Repo secrets (Settings → Secrets and variables → Actions): `GOOGLE_DESKTOP_CLIENT_ID`,
+`GOOGLE_DESKTOP_CLIENT_SECRET` (desktop sync; optional), `ANDROID_KEYSTORE_BASE64`
+(`base64 -w0 ~/Android/keys/sobelpdf-upload.jks`), `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` (`upload`), `ANDROID_KEY_PASSWORD`. The android job writes them to a
+temporary properties file passed through `SOBELPDF_SIGNING` (the hook `app/build.gradle`
+reads) and deletes it after the build.
+
+Old links: the website's `/downloads/sobelpdf-android.apk` redirects to the latest
+release's APK (`vercel.json`).
+
 ## Releasing to the Chrome Web Store
 
 ### 1. Prepare the package
@@ -487,12 +525,14 @@ Next, in order:
   icons from `brand/build.mjs` in `build/`). Electron is pinned to an exact version
   (electron-builder needs it).
 - `npm run desktop:start` runs it from source; `npm run desktop:dist` builds
-  `apps/desktop/release/sobelpdf-<v>-x86_64.AppImage`, `sobelpdf_<v>_amd64.deb` and
-  `sobelpdf-<v>.x86_64.rpm`, plus a portable `sobelpdf-<v>.tar.gz` (unpack, run
-  `./sobelpdf`). Snap, Flatpak and pacman need system tools not installed here. The rpm needs `source ~/.local/opt/rpm/env.sh` first
+  `apps/desktop/release/sobelpdf-linux-x86_64.AppImage`, `sobelpdf-linux-amd64.deb`,
+  `sobelpdf-linux-x86_64.rpm` and a portable `sobelpdf-linux-x64.tar.gz` (unpack, run
+  `./sobelpdf`). Names carry no version on purpose (see "Making a release"). Snap, Flatpak
+  and pacman need system tools not installed here. The rpm needs `source ~/.local/opt/rpm/env.sh` first
   (rpmbuild extracted from Ubuntu debs into the user's home, no sudo).
-- Windows (NSIS installer) and macOS (dmg, arm64 + x64): GitHub → Actions → "Desktop app" →
-  Run workflow (or push a `v*` tag); installers are the run's artifacts. All unsigned:
+- Windows (NSIS installer) and macOS (dmg, arm64 + x64): built by the Release workflow (below),
+  or for a test build GitHub → Actions → "Desktop app" → Run workflow (installers are the run's
+  artifacts). All unsigned:
   Windows shows SmartScreen ("More info → Run anyway"), macOS needs right-click → Open
   (or `xattr -dr com.apple.quarantine`). Signing: macOS = Apple Developer Program
   (Developer ID + notarization, $99/yr); Windows = Microsoft Store (Store signs) or an OV
@@ -508,8 +548,8 @@ Next, in order:
 
 - Code: `packages/reader/src/sync/` (see CLAUDE.md), UI `ui/syncPanel.ts`, website
   functions `sobelpdf-chrome-extension/api/auth/*.mjs`. Web client ID is the default in
-  `sync/config.ts` (public); `SYNC_PUBLIC = false` keeps the web UI behind
-  `?sync-preview=1` until the consent screen is published.
+  `sync/config.ts` (public). `SYNC_PUBLIC = true` (consent screen published): sync shows
+  to everyone; set it to false to put the web UI back behind `?sync-preview=1`.
 - Google Cloud (Google Auth Platform → Clients), one client per shell:
   - **Web application**: origins `https://sobelpdf.stirixo.com`, `http://localhost:8796`;
     redirects `https://sobelpdf.stirixo.com/app/`, `http://localhost:8796/app/` **and**
