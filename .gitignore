@@ -15,7 +15,7 @@ dist-web/
 
 # release packages (zips of apps/extension/dist), kept locally / as GitHub Releases
 *.zip
-releases/
+/releases/
 
 # website repo (separate git repo, Stirixo/sobelpdf-chrome-extension; /app/ is copied in by `npm run site:app`)
 sobelpdf-chrome-extension/
