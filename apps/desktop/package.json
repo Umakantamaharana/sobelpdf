@@ -2,6 +2,7 @@
   "name": "@sobelpdf/desktop",
   "version": "1.0.3",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "sobelpdf desktop app (Windows, macOS, Linux): Electron around apps/web/dist.",
   "author": "Umakanta Maharana",

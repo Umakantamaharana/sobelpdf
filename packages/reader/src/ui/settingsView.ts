@@ -186,6 +186,7 @@ export function mountSettings(root: HTMLElement, opts: { title?: string } = {}):
     if (sync) panels.appendChild(sync);
     for (const section of SECTIONS) panels.appendChild(renderSection(section));
     panels.appendChild(renderKeymap());
+    panels.appendChild(renderAbout());
     filter(root, search.value.trim().toLowerCase());
     root.scrollTop = scroll;
   };
@@ -297,6 +298,28 @@ async function commit(path: string, value: unknown) {
   } finally {
     committing = false;
   }
+}
+
+const SOURCE_URL = 'https://github.com/Umakantamaharana/sobelpdf';
+
+/**
+ * About: version, license and where to get the source. The AGPL asks that
+ * people using the app over a network (the web app) can get its source, so
+ * keep the source link here.
+ */
+function renderAbout(): HTMLElement {
+  const el = document.createElement('section');
+  el.className = 'panel about-panel';
+  el.dataset.search = 'about version license licence source code open source agpl third-party notices';
+  const link = (href: string, text: string) => `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
+  el.innerHTML = `
+    <h2>About</h2>
+    <p>sobelpdf ${__APP_VERSION__} · © Umakanta Maharana</p>
+    <p class="muted">Free software under the ${link('https://www.gnu.org/licenses/agpl-3.0.html', 'GNU AGPL v3')}.
+      You can read, change and share the ${link(SOURCE_URL, 'source code')}.</p>
+    <p class="muted">${link(platform.assetUrl('THIRD_PARTY_NOTICES.txt'), 'Third-party licenses')}
+      · ${link(SOURCE_URL + '/releases', 'Releases')}</p>`;
+  return el;
 }
 
 /** Keymap editor: capture a chord/sequence per command, warn on conflicts. */

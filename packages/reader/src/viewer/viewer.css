@@ -1243,6 +1243,8 @@ body.home-active .lumen-toolbar-handle, body.home-active #scroll { display: none
 .settings-view .switch:checked { background: var(--accent); }
 .settings-view .switch:checked::after { transform: translateX(15px); background: var(--accent-ink); }
 .settings-view .muted { font-size: 12px; opacity: 0.65; margin: 0 0 6px; }
+.settings-view .about-panel p { font-size: 12.5px; line-height: 1.5; margin: 0 0 8px; }
+.settings-view .about-panel a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .settings-view .sync-intro p { font-size: 12.5px; line-height: 1.5; margin: 0 0 10px; opacity: 0.85; }
 .settings-view .sync-intro .sync-error, .settings-view .sync-state[data-status='error'], .settings-view .sync-state[data-status='signed-out'] { color: #d9534f; opacity: 1; }
 /* Google's sign-in button: white, the G mark, Roboto-like system font (branding guidelines). */

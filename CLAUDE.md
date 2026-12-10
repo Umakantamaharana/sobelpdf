@@ -40,7 +40,7 @@ imports the reader through `@sobelpdf/reader/...`. Paths like `core/schema.ts` o
 
 ```bash
 npm install --onnxruntime-node-install-cuda=skip   # skip the optional CUDA download
-npm run build       # pdf.js asset sync, tsc --noEmit, THEN the extension → apps/extension/dist
+npm run build       # pdf.js asset sync, license notices, tsc --noEmit, THEN the extension → apps/extension/dist
                     # (run this to verify a change)
 npm run build:web   # same, THEN the web app → apps/web/dist
 npm run build:all   # both
@@ -90,6 +90,10 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
   also be listed under `web_accessible_resources`.
 - **Permissions are minimal on purpose** (the store rejects unused ones). Don't add a
   permission without code that uses it, and add its justification to HANDOFF.md.
+- **License: AGPL-3.0.** Add only dependencies with AGPL-compatible licenses (MIT, BSD,
+  Apache-2.0, ISC, GPL-3.0); never one that forbids redistribution. Their license texts
+  ship in `THIRD_PARTY_NOTICES.txt` (`scripts/third-party-notices.mjs`, run by every
+  build). Keep the source link in Settings → About.
 - **Persisted formats are frozen** (published extension). Storage keys
   (`sobelpdf.settings`, `sobelpdf.annotations.<fp>`, `sobelpdf.view.<fp>`), the settings
   shape, the annotation format and command ids live on users' machines. Change them only

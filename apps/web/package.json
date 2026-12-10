@@ -2,6 +2,7 @@
   "name": "@sobelpdf/web",
   "version": "1.0.3",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "sobelpdf web app / PWA (also the page the Android app shows).",
   "scripts": {

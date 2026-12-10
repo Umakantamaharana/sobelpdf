@@ -2,7 +2,7 @@
  * vite.shared.ts — Build settings every shell (extension, web, Android, desktop)
  * needs to bundle the shared reader. Imported by each app's vite.config.ts.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { UserConfig } from 'vite';
@@ -21,8 +21,11 @@ function pkgDir(name: string): string {
 }
 
 const shim = resolve(READER_DIR, 'src/shim/node-empty.ts');
+const version: string = JSON.parse(readFileSync(resolve(READER_DIR, '../../package.json'), 'utf8')).version;
 
 export const readerConfig: UserConfig = {
+  // Shown in Settings → About (declared in src/env.d.ts).
+  define: { __APP_VERSION__: JSON.stringify(version) },
   resolve: {
     alias: [
       // kokoro-js statically imports these Node built-ins on a dead (server) path.

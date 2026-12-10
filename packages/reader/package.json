@@ -2,6 +2,7 @@
   "name": "@sobelpdf/reader",
   "version": "1.0.3",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "The sobelpdf reader shared by every shell: core (settings, commands), UI, viewer, platform adapter.",
   "exports": {

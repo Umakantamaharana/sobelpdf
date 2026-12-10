@@ -2,6 +2,7 @@
   "name": "@sobelpdf/extension",
   "version": "1.0.3",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "sobelpdf Chrome / Edge extension (Manifest V3).",
   "scripts": {

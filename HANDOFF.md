@@ -486,11 +486,40 @@ package** → **Submit for review**. Users update automatically.
   merged into `main`.
 - Commits are authored by **Umakanta Maharana** (`umakantamaharana70@gmail.com`), with no
   AI attribution trailers.
-- `node_modules/`, `apps/*/dist/` and `releases/` are git-ignored. `packages/reader/public/pdfjs/` **is** committed, so the
+- `node_modules/`, `apps/*/dist/` and the root `/releases/` folder are git-ignored
+  (`docs/releases/` notes are tracked). `packages/reader/public/pdfjs/` **is** committed, so the
   repo builds self-contained; every build re-syncs it from `pdfjs-dist`
   (`scripts/sync-pdfjs-assets.mjs`), so commit it after a pdf.js upgrade.
-- Remote: `https://github.com/Umakantamaharana/pdf-reader.git` (private). Pushing over
-  HTTPS needs a GitHub personal access token, or use SSH.
+- Remote: `Umakantamaharana/sobelpdf` (public; the old name `pdf-reader` redirects).
+  Pushing uses SSH (`git@github-pdfreader:…`); the `gh` CLI (in `~/.local/bin`) is
+  logged in for releases and secrets.
+- **License:** AGPL-3.0-only (`LICENSE`), copyright Umakanta Maharana. See "License and
+  monetization" below.
+
+## License and monetization (decided 10 December 2026)
+
+- **License:** the reader is AGPL-3.0-only. It was chosen over closed source because the
+  AI voice bundles eSpeak NG (GPL-3.0, through `phonemizer`), and over MIT so nobody can
+  ship a closed rebrand. The name and logo are not licensed (forks must rename).
+- **Every dependency must be AGPL-compatible** (MIT, BSD, Apache-2.0, ISC, GPL-3.0…).
+  `scripts/third-party-notices.mjs` writes `THIRD_PARTY_NOTICES.txt` on every build;
+  extend its `NODE_ONLY` list if a server-only package shows up.
+- **Settings → About** links the source code (the AGPL's network clause for the web
+  app), the license and the notices. Keep it.
+- **Contributions:** README states contributors allow relicensing. Before accepting
+  outside pull requests at scale, add a CLA bot.
+- **Plan (not started):** grow first; no paywall until a few thousand weekly users.
+  Everything free today stays free. Pro (a separate, private code base, via the dual
+  license) would hold costly or power features: AI summaries / ask / translate, premium
+  cloud voices, OCR, page editing (merge, reorder, sign, forms), study exports.
+  Price idea: about $3.99/month, $29/year, $69 lifetime, with regional prices.
+  Payments: Paddle or Lemon Squeezy on web/desktop, Google Play Billing on Android, the
+  extension unlocks through the account (the Web Store has no payments). Entitlement tied
+  to the Google sign-in, checked by a Vercel function. Soon: a donation link and a
+  "Notify me about Pro" list. No ads.
+- Competitor prices (December 2026): Acrobat Standard $14.99/mo, Pro $19.99/mo; PDF
+  Expert Premium $49.99/yr; Xodo Pro about $9.99/mo; Speechify about $139/yr; Readwise
+  Reader about $9.99/mo; Kami Teacher about $149/yr.
 
 ## Repo layout and roadmap (December 2026)
 
