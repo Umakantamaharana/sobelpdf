@@ -12,13 +12,15 @@
  * `viewing.sidebar.activeTab`, so keyboard, toolbar and Settings share state.
  *
  * On narrow screens (phones) the sidebar floats over the pages instead of
- * pushing them aside (viewer.css), starts closed, and closes again once a page
- * or heading is picked.
+ * pushing them aside (viewer.css) over a scrim, starts closed, and closes again
+ * once a page or heading is picked, on a tap on the scrim, or when swiped back
+ * to the left (ui/gestures.ts).
  */
 
 import { PDFViewer } from '../viewer/pdfViewer';
 import { settings } from '../core/settings';
 import { icon } from './icons';
+import { swipeToDismiss } from './gestures';
 
 type Tab = 'thumbnails' | 'outline';
 
@@ -53,6 +55,7 @@ export class SidebarPanel {
   /** Outline rows paired with their resolved start page (for "you are here"). */
   private outlineRows: Array<{ row: HTMLElement; node: OutlineNode; page: number }> = [];
   private wasVisible: boolean | null = null;
+  private scrim: HTMLDivElement;
 
   constructor(pdf: PDFViewer) {
     this.pdf = pdf;
@@ -78,7 +81,13 @@ export class SidebarPanel {
     this.outlineEl = document.createElement('div');
     this.outlineEl.className = 'sb-outline';
     this.el.append(head, this.list, this.outlineEl);
-    document.body.appendChild(this.el);
+    // Phones: a scrim behind the overlay; tapping it closes the sidebar.
+    this.scrim = document.createElement('div');
+    this.scrim.className = 'sb-scrim';
+    this.scrim.addEventListener('click', () => void settings.set('viewing.sidebar.visible', false));
+    document.body.append(this.scrim, this.el);
+    // Swipe it back to the left to close (touch screens).
+    swipeToDismiss(this.el, 'left', () => void settings.set('viewing.sidebar.visible', false));
 
     // Phones: an overlay covering the page shouldn't greet the reader, and it
     // gets out of the way after a jump.
@@ -110,6 +119,7 @@ export class SidebarPanel {
     const tab = this.tab();
     // Slide in/out (CSS) rather than appearing/disappearing in one frame.
     this.el.classList.toggle('is-open', visible);
+    this.scrim.classList.toggle('is-open', visible);
     this.el.inert = !visible;
     this.list.hidden = tab !== 'thumbnails';
     this.outlineEl.hidden = tab !== 'outline';

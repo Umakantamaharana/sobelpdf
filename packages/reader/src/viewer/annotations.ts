@@ -13,6 +13,9 @@
  * Middle mouse button = instant eraser. Holding the wheel button and dragging
  * deletes any stroke/mark it passes over, without leaving the current tool —
  * globally when enabled in settings, otherwise only in annotation mode.
+ *
+ * Drive sync (sync/engine.ts) listens to saves (`onSaved`) and pushes merged
+ * results from other devices back in (`applyRemote`).
  */
 
 import { dismiss } from '../ui/motion';
@@ -20,7 +23,7 @@ import { icon } from '../ui/icons';
 import type { FontFamily } from '../core/schema';
 
 /** Version of the saved annotation format (bump + migrate in load() on change). */
-const ANNOT_FORMAT_VERSION = 1;
+export const ANNOT_FORMAT_VERSION = 1;
 
 /** CSS stacks for the text-box / note font families (local fonts only). */
 export const FONT_STACKS: Record<FontFamily, string> = {
@@ -75,6 +78,8 @@ export class AnnotationManager {
   private active = false;
   private tool: AnnotTool = 'none';
   private idSeq = 0;
+  private idTag = Math.random().toString(36).slice(2, 6);
+  private savedListeners = new Set<(annots: Annot[]) => void>();
   private saveTimer: number | undefined;
 
   // drawing gesture state
@@ -1322,6 +1327,7 @@ export class AnnotationManager {
     this.saveTimer = window.setTimeout(() => {
       if (settings.get<boolean>('annotation.autosave')) {
         void platform.local.set({ [this.storageKey()]: { version: ANNOT_FORMAT_VERSION, annots: this.annots } });
+        this.savedListeners.forEach((fn) => fn(this.annots));
       }
     }, 400);
   }
@@ -1353,8 +1359,10 @@ export class AnnotationManager {
     return { x: fx * ov.pageW, y: fy * ov.pageH };
   }
 
+  /** `a-<n>-<tag>`: the per-window tag keeps ids made on two synced devices apart
+   *  (load() still reads <n> to continue the sequence). */
   private newId(): string {
-    return `a-${++this.idSeq}`;
+    return `a-${++this.idSeq}-${this.idTag}`;
   }
   private storageKey(): string {
     return `sobelpdf.annotations.${this.pdf.fingerprint()}`;
@@ -1362,6 +1370,26 @@ export class AnnotationManager {
 
   getAll(): Annot[] {
     return this.annots;
+  }
+
+  /** Called after each save with the saved annotations (Drive sync). */
+  onSaved(fn: (annots: Annot[]) => void): void {
+    this.savedListeners.add(fn);
+  }
+
+  /**
+   * Replace every annotation with a merged list from Drive sync (already
+   * persisted by the caller) and repaint the pages either list touches.
+   * Undo history is dropped: its steps may refer to annotations that changed.
+   */
+  applyRemote(annots: Annot[]): void {
+    const pages = new Set([...this.annots, ...annots].map((a) => a.page));
+    this.annots = annots.map((a) => structuredClone(a));
+    this.idSeq = Math.max(this.idSeq, ...this.annots.map((a) => Number(a.id.split('-')[1]) || 0));
+    this.undoStack = [];
+    this.redoStack = [];
+    this.selectStamp(null);
+    for (const p of pages) void this.renderPage(p);
   }
 
   // ---- Export (bake annotations into a downloadable PDF) ----------------

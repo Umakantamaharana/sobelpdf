@@ -9,7 +9,15 @@
  *  - URLs of bundled assets (pdf.js cmaps and fonts);
  *  - messages to the extension's service worker (no-ops elsewhere);
  *  - native save / print of a PDF where the browser ones don't work (`files`,
- *    the Android app: its WebView ignores <a download> blobs and window.print()).
+ *    the Android app: its WebView ignores <a download> blobs and window.print());
+ *  - full screen (`isFullscreen` / `setFullscreen`): the Fullscreen API, except
+ *    in the Android app, whose WebView host closes it at once; there the system
+ *    bars are hidden natively instead;
+ *  - whether local file:// PDFs can be opened (`fileAccess`, the extension: a
+ *    store install starts with "Allow access to file URLs" off);
+ *  - Google sign-in for Drive sync (`auth`): the web flow (sync/authWeb.ts) in
+ *    browsers, native flows in the Android app, desktop app and extension
+ *    (sync/authNative.ts).
  *
  * Extension: chrome.storage + chrome.runtime. Web: IndexedDB (no size limit
  * worth worrying about, like `unlimitedStorage`) and a BroadcastChannel so
@@ -37,6 +45,33 @@ export interface Platform {
   message<T = unknown>(msg: Record<string, unknown>): Promise<T | undefined>;
   /** Native file actions (Android app); null where the browser's own work. */
   files: NativeFiles | null;
+  /** Extension only: the "Allow access to file URLs" switch; null elsewhere. */
+  fileAccess: FileAccess | null;
+  /** Google sign-in for Drive sync (sync/); null where this shell has none yet. */
+  auth: CloudAuth | null;
+}
+
+export interface CloudAccount {
+  email: string;
+  name: string;
+}
+
+export interface CloudAuth {
+  /** Start signing in (may leave the page and come back). */
+  signIn(): Promise<void>;
+  /** Finish a sign-in this page load returned from; true when it handled one. */
+  completeSignIn?(): Promise<boolean>;
+  signOut(): Promise<void>;
+  /** The signed-in account, or null. */
+  account(): Promise<CloudAccount | null>;
+  /** A Drive access token; null when signed out. `force` skips the cache. */
+  token(force?: boolean): Promise<string | null>;
+}
+
+export interface FileAccess {
+  allowed(): Promise<boolean>;
+  /** Open the browser page where the user can turn it on. */
+  openSettings(): void;
 }
 
 export interface NativeFiles {
@@ -70,6 +105,11 @@ function extensionPlatform(): Platform {
     assetUrl: (p) => chrome.runtime.getURL(p),
     message: (msg) => chrome.runtime.sendMessage(msg).catch(() => undefined),
     files: null,
+    fileAccess: {
+      allowed: () => chrome.extension.isAllowedFileSchemeAccess().catch(() => true),
+      openSettings: () => void chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }),
+    },
+    auth: extensionAuth(),
   };
 }
 
@@ -138,12 +178,15 @@ function webPlatform(): Platform {
     assetUrl: (p) => new URL(p, base).href,
     message: async () => undefined,
     files: androidFiles(),
+    fileAccess: null,
+    auth: shellAuth(),
   };
 }
 
 // ---- Android app (apps/android MainActivity → window.SobelNative) -----------------
 
 interface AndroidBridge {
+  setImmersive?(on: boolean): void;
   fileBegin(): string;
   fileChunk(id: string, base64: string): boolean;
   fileSave(id: string, name: string): string;
@@ -181,6 +224,48 @@ function androidFiles(): NativeFiles | null {
       if (!b.filePrint(await upload(bytes), name)) throw new Error('Could not print');
     },
   };
+}
+
+// ---- Full screen ------------------------------------------------------------------
+
+let nativeFullscreen = false;
+const immersive = () => (globalThis as { SobelNative?: Partial<AndroidBridge> }).SobelNative?.setImmersive;
+
+export function isFullscreen(): boolean {
+  return immersive() ? nativeFullscreen : !!document.fullscreenElement;
+}
+
+/** Enter or leave full screen. Listeners hear `fullscreenchange` on document either way. */
+export function setFullscreen(on: boolean): void {
+  const native = immersive();
+  if (native) {
+    if (on === nativeFullscreen) return;
+    nativeFullscreen = on;
+    native.call((globalThis as { SobelNative?: AndroidBridge }).SobelNative, on);
+    document.dispatchEvent(new Event('fullscreenchange'));
+  } else if (on && !document.fullscreenElement) {
+    void document.documentElement.requestFullscreen().catch(() => {});
+  } else if (!on && document.fullscreenElement) {
+    void document.exitFullscreen();
+  }
+}
+
+import { webAuth } from '../sync/authWeb';
+import { androidAuth, desktopAuth, extensionAuth } from '../sync/authNative';
+
+/**
+ * Google sign-in for the web-based shells: Google refuses its sign-in page in
+ * embedded WebViews (Android) and the desktop app isn't on the website's
+ * origin, so each has its own native flow; real browsers use the web flow.
+ */
+function shellAuth(): CloudAuth | null {
+  const g = globalThis as {
+    SobelNative?: { authorize?: (id: string, interactive: boolean) => void };
+    sobelDesktop?: { auth?: Parameters<typeof desktopAuth>[0] };
+  };
+  if (g.SobelNative) return g.SobelNative.authorize ? androidAuth(g.SobelNative as { authorize: (id: string, i: boolean) => void }) : null;
+  if (g.sobelDesktop) return g.sobelDesktop.auth?.configured ? desktopAuth(g.sobelDesktop.auth) : null;
+  return webAuth();
 }
 
 const isExtension = typeof chrome !== 'undefined' && !!chrome.runtime?.id && !!chrome.storage?.local;

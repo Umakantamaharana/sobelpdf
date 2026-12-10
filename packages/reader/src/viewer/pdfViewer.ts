@@ -1271,7 +1271,10 @@ export class PDFViewer {
 
   /** Scale for the current fit mode given an unscaled page size. */
   private fitFor(w: number, h: number): number {
-    const pad = 32;
+    // Free space around a fitted page: the CSS gutter on each side (viewer.css,
+    // tighter on phones), and a little above and below for fit to page/height.
+    const gutter = parseFloat(getComputedStyle(this.container).getPropertyValue('--page-gutter'));
+    const pad = Number.isFinite(gutter) ? gutter * 2 : 32;
     const availH = this.container.clientHeight - pad;
     const twoUp = this.state.layout === 'two-page';
     const availW = twoUp ? (this.container.clientWidth - pad - SPREAD_GAP) / 2 : this.container.clientWidth - pad;

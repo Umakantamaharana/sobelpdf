@@ -13,8 +13,12 @@
  *
  * One instance: a second launch passes its file to the running window.
  * External links open in the system browser; the window never navigates away.
+ *
+ * Google sign-in for Drive sync runs here (auth.ts), reached from the page only
+ * through the `auth:*` IPC calls that preload.ts exposes as sobelDesktop.auth.
  */
-import { app, BrowserWindow, Menu, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, net, protocol, shell } from 'electron';
+import * as auth from './auth';
 import { existsSync, statSync } from 'node:fs';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -173,6 +177,20 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     protocol.handle('app', handleApp);
+    // Only the app's own page may use sign-in.
+    const fromApp = (e: Electron.IpcMainInvokeEvent) => e.senderFrame?.url.startsWith(`${ORIGIN}/`) === true;
+    ipcMain.on('auth:configured', (e) => {
+      e.returnValue = e.senderFrame?.url.startsWith(`${ORIGIN}/`) === true && auth.authConfigured();
+    });
+    ipcMain.handle('auth:signIn', async (e) => {
+      if (!fromApp(e)) throw new Error('denied');
+      await auth.signIn();
+      win?.show();
+      win?.focus();
+    });
+    ipcMain.handle('auth:token', (e, force: boolean) => (fromApp(e) ? auth.getToken(!!force) : null));
+    ipcMain.handle('auth:signedIn', (e) => fromApp(e) && auth.signedIn());
+    ipcMain.handle('auth:signOut', (e) => (fromApp(e) ? auth.signOut() : undefined));
     // Windows/Linux: no menu bar (the reader has its own toolbar, palette and
     // shortcuts). macOS keeps the standard app menu for Quit, Copy/Paste, Hide.
     Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);

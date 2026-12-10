@@ -10,6 +10,7 @@
  * Everything is scoped to the mount root (no document-level ids).
  */
 
+import { renderSyncPanel } from './syncPanel';
 import { settings } from '../core/settings';
 import { COMMANDS } from '../core/schema';
 import { platform } from '../platform';
@@ -181,6 +182,8 @@ export function mountSettings(root: HTMLElement, opts: { title?: string } = {}):
   const render = () => {
     const scroll = root.scrollTop;
     panels.replaceChildren();
+    const sync = renderSyncPanel((path, label) => renderControl({ kind: 'toggle', path, label }));
+    if (sync) panels.appendChild(sync);
     for (const section of SECTIONS) panels.appendChild(renderSection(section));
     panels.appendChild(renderKeymap());
     filter(root, search.value.trim().toLowerCase());

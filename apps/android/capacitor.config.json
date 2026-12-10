@@ -3,6 +3,15 @@
   "appName": "sobelpdf",
   "webDir": "../web/dist",
   "backgroundColor": "#1a1c22",
-  "android": { "allowMixedContent": false },
-  "server": { "androidScheme": "https" }
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable"
+    }
+  }
 }

@@ -12,6 +12,8 @@
  *    redirects so the browser's own PDF viewer is used, and reader tabs are
  *    moved to it (`switch-to-native`); on moves open .pdf tabs back.
  *  - Provide a context-menu + command to open the current tab's PDF in sobelpdf.
+ *  - First install without "Allow access to file URLs" (a store install):
+ *    open the reader's home screen, which explains how to turn it on.
  *  - Open URLs in the reader on request from the popup.
  *  - Challenge-gated sites (Cloudflare / bot checks on ResearchGate,
  *    ScienceDirect, …): when the reader can't fetch a PDF it asks to open the
@@ -390,8 +392,13 @@ chrome.webRequest.onHeadersReceived.addListener(
 // install/startup events (which may not fire after an idle termination).
 void applyEnabled();
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
   void applyEnabled();
+  if (details.reason === 'install') {
+    void chrome.extension.isAllowedFileSchemeAccess().then((ok) => {
+      if (!ok) void chrome.tabs.create({ url: chrome.runtime.getURL(VIEWER_PATH) });
+    });
+  }
   chrome.contextMenus.create({
     id: 'open-in-lumen',
     title: 'Open in sobelpdf',

@@ -24,6 +24,11 @@
                       background: var(--knob); box-shadow: 0 1px 2px rgba(0,0,0,0.3); transition: transform 0.18s ease; }
       .switch input:checked + .track { background: var(--accent); }
       .switch input:checked + .track::after { transform: translateX(18px); }
+      .files { margin: 0 12px 12px; padding: 10px 12px; border-radius: 10px; background: var(--track); font-size: 12.5px; line-height: 1.4; }
+      .files[hidden] { display: none; }
+      .files b { display: block; margin-bottom: 2px; }
+      .files button { margin-top: 8px; width: 100%; height: 30px; border: none; border-radius: 8px; font: 600 13px system-ui, sans-serif;
+                      background: var(--accent); color: var(--bg); cursor: pointer; }
       .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
     </style>
   </head>
@@ -37,6 +42,11 @@
       </span>
     </label>
     <div class="hint" id="hint"></div>
+    <div class="files" id="files" hidden>
+      <b>PDFs on your computer</b>
+      Turn on “Allow access to file URLs” so local PDFs open in sobelpdf too.
+      <button type="button" id="files-on">Turn on</button>
+    </div>
     <script type="module" src="./popup.ts"></script>
   </body>
 </html>

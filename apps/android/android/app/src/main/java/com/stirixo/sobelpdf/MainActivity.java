@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,8 +19,25 @@ import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.view.View;
 import android.webkit.JavascriptInterface;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.Scope;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.io.File;
 import java.io.FileInputStream;
@@ -38,16 +56,101 @@ import java.io.OutputStream;
  *   a PDF (WebView ignores <a download> blobs and window.print()). The web side
  *   streams the bytes in base64 chunks (fileBegin → fileChunk… → fileSave/filePrint),
  *   see packages/reader/src/platform/index.ts.
+ * - System bars: Android 15+ draws every app edge to edge, and newer WebViews then lay
+ *   the page out under the status bar. keepClearOfSystemBars() pads the window by the
+ *   bar (and keyboard) insets instead, so the reader always sits between the bars
+ *   (none in full screen, where the bars are hidden). setBarColor() paints the bars
+ *   behind it in the page's colour, with dark or light icons to match. Capacitor's
+ *   own SystemBars handling is off (capacitor.config.json) so the two don't compete.
+ * - Full screen hides the system bars (setImmersive): Capacitor closes HTML full
+ *   screen in the WebView as soon as it opens.
+ * - Google sign-in for Drive sync (authorize): Google blocks its sign-in page inside
+ *   WebViews, so the access token comes from Google Play services' AuthorizationClient
+ *   (account picker + consent the first time, silent after that). The app is matched
+ *   to its OAuth client in Google Cloud by package name + signing-key SHA-1; no client
+ *   ID or secret lives here. Results go back to the page as
+ *   window.__sobelAuth(id, token, error), see packages/reader/src/sync/authAndroid.ts.
  */
 public class MainActivity extends BridgeActivity {
+  /** Sign-in requests waiting for the account picker / consent screen. */
+  private final List<String> pendingAuth = new ArrayList<>();
+  private ActivityResultLauncher<IntentSenderRequest> authLauncher;
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
+    authLauncher = registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), (res) -> {
+      List<String> ids = new ArrayList<>(pendingAuth);
+      pendingAuth.clear();
+      try {
+        AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(res.getData());
+        for (String id : ids) authReply(id, r.getAccessToken(), null);
+      } catch (Exception e) {
+        for (String id : ids) authReply(id, null, res.getResultCode() == RESULT_CANCELED ? "cancelled" : String.valueOf(e.getMessage()));
+      }
+    });
     normalise(getIntent());
     super.onCreate(savedInstanceState);
     getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "SobelNative");
+    keepClearOfSystemBars();
+  }
+
+  private void keepClearOfSystemBars() {
+    View decor = getWindow().getDecorView();
+    decor.setBackgroundColor(Color.parseColor("#1a1c22")); // the splash colour until the page reports its own
+    ViewCompat.setOnApplyWindowInsetsListener(decor, (v, insets) -> {
+      int bars = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
+      Insets b = insets.getInsets(bars);
+      Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+      v.setPadding(b.left, b.top, b.right, Math.max(b.bottom, ime.bottom));
+      // The WebView below sees no insets: nothing to lay out under, no double keyboard resize.
+      return new WindowInsetsCompat.Builder(insets)
+        .setInsets(bars, Insets.NONE)
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+        .build();
+    });
+    ViewCompat.requestApplyInsets(decor);
+  }
+
+  private static final List<Scope> SCOPES = Arrays.asList(
+    new Scope("openid"), new Scope("email"), new Scope("profile"),
+    new Scope("https://www.googleapis.com/auth/drive.file"),
+    new Scope("https://www.googleapis.com/auth/drive.appdata"));
+
+  /** Hand a sign-in result to the page (window.__sobelAuth in authAndroid.ts). */
+  private void authReply(String id, String token, String error) {
+    runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(
+      "window.__sobelAuth&&window.__sobelAuth(" + JSONObject.quote(id) + "," + (token == null ? "null" : JSONObject.quote(token)) + ","
+        + (error == null ? "null" : JSONObject.quote(error)) + ")", null));
+  }
+
+  private void authorize(String id, boolean interactive) {
+    AuthorizationRequest req = AuthorizationRequest.builder().setRequestedScopes(SCOPES).build();
+    Identity.getAuthorizationClient(this).authorize(req)
+      .addOnSuccessListener((result) -> {
+        if (!result.hasResolution()) {
+          authReply(id, result.getAccessToken(), null);
+        } else if (!interactive || result.getPendingIntent() == null) {
+          authReply(id, null, "needs_consent");
+        } else {
+          runOnUiThread(() -> {
+            pendingAuth.add(id);
+            if (pendingAuth.size() == 1) {
+              authLauncher.launch(new IntentSenderRequest.Builder(result.getPendingIntent().getIntentSender()).build());
+            }
+          });
+        }
+      })
+      .addOnFailureListener((e) -> authReply(id, null, String.valueOf(e.getMessage())));
   }
 
   private class NativeBridge {
+    /** Get a Google access token for Drive sync; replies through window.__sobelAuth. */
+    @JavascriptInterface
+    public void authorize(String id, boolean interactive) {
+      MainActivity.this.authorize(id, interactive);
+    }
+
+
     /** Display name of a content:// URI this app was granted (it has no file name in it). */
     @JavascriptInterface
     public String displayName(String uri) {
@@ -55,6 +158,39 @@ public class MainActivity extends BridgeActivity {
         if (c != null && c.moveToFirst()) return c.getString(0);
       } catch (Exception ignored) {}
       return "";
+    }
+
+    /** Colour behind the status and navigation bars (#rrggbb), with icons that contrast. */
+    @JavascriptInterface
+    public void setBarColor(String hex) {
+      final int color;
+      try {
+        color = Color.parseColor(hex);
+      } catch (Exception e) {
+        return;
+      }
+      runOnUiThread(() -> {
+        View decor = getWindow().getDecorView();
+        decor.setBackgroundColor(color);
+        boolean light = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) > 150;
+        WindowInsetsControllerCompat ctl = WindowCompat.getInsetsController(getWindow(), decor);
+        ctl.setAppearanceLightStatusBars(light);
+        ctl.setAppearanceLightNavigationBars(light);
+      });
+    }
+
+    /** Full screen: hide the status and navigation bars (a swipe shows them briefly). */
+    @JavascriptInterface
+    public void setImmersive(boolean on) {
+      runOnUiThread(() -> {
+        WindowInsetsControllerCompat ctl = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (on) {
+          ctl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+          ctl.hide(WindowInsetsCompat.Type.systemBars());
+        } else {
+          ctl.show(WindowInsetsCompat.Type.systemBars());
+        }
+      });
     }
 
     @JavascriptInterface

@@ -48,9 +48,10 @@ npm run site:app    # build:web, then copy apps/web/dist into the website repo's
 npm run android:apk # build:web, cap sync, Gradle debug APK (needs `source ~/Android/env.sh`
                     # and Node >= 24 for the Capacitor CLI)
 npm run desktop:start # build:web, then run the desktop app from source
-npm run desktop:dist  # build:web, then Linux AppImage/deb/rpm → apps/desktop/release
+npm run desktop:dist  # build:web, then Linux AppImage/deb/rpm/tar.gz → apps/desktop/release
                     # (rpm needs `source ~/.local/opt/rpm/env.sh`; Windows/macOS: the
                     # "Desktop app" GitHub Actions workflow)
+VITE_GOOGLE_WEB_CLIENT_ID=<id> npm run build:web   # web build with Drive sync turned on
 npm run typecheck   # tsc --noEmit only (one tsconfig at the root covers every package)
 npm run dev         # extension, vite build --watch
 ```
@@ -124,6 +125,13 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
   dialog. Handed-over PDFs are copied into recents (the content grant expires when the
   app closes). The Android WebView has no Web Speech API: `tts.ts` installs an inert
   stand-in. Launcher icons, splash and Play artwork come from `brand/build.mjs`.
+  - **System bars:** Android 15+ forces edge to edge. `MainActivity` pads the window by
+    the bar/keyboard insets (Capacitor's SystemBars handling is off in
+    `capacitor.config.json`), and `native.ts` reports the page colour
+    (`SobelNative.setBarColor`) so the bars match the theme. Full screen hides the bars
+    natively (`setImmersive`, via `setFullscreen()` in `platform/index.ts`): Capacitor
+    closes HTML full screen at once. Back fires a cancelable `sobelpdf:back` event first;
+    `viewer.ts` closes the top layer (quick menu, full screen, settings, sub-toolbar).
 
 - **Desktop app** (`apps/desktop/`): Electron. `src/main.ts` serves the web build through
   a private `app://sobelpdf/` scheme (a real origin, COOP/COEP headers so the AI voice
@@ -132,6 +140,39 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
   `?file=app://sobelpdf/__file/<path>`, which serves only existing `*.pdf` files. One
   instance; web links open in the system browser. Window content is unchanged web code
   (`platform.kind` is `web`); `src/preload.ts` only exposes `window.sobelDesktop`.
+
+- **Google Drive sync** (`sync/`, opt-in, every shell). `platform.auth` (`CloudAuth`)
+  is the shell's Google sign-in; null when that shell has no client configured, and then
+  no sync UI shows. While `SYNC_PUBLIC` (`sync/config.ts`) is false the web app shows it
+  only after `?sync-preview=1`. `platform/index.ts` picks the implementation:
+  - extension → `extensionAuth()` (`sync/authNative.ts`): `chrome.identity.launchWebAuthFlow`,
+    implicit token with the Web client, redirect `https://<id>.chromiumapp.org/`, silent
+    renewal with `prompt=none`. Needs the `identity` permission and a fixed ID (`key` in
+    the manifest).
+  - Android (`SobelNative.authorize` exists) → `androidAuth()`: `MainActivity.java` asks
+    Play services `AuthorizationClient` (play-services-auth) and answers through
+    `window.__sobelAuth`. Google matches the Android OAuth client by package + SHA-1.
+  - desktop (`sobelDesktop.auth.configured`) → `desktopAuth()`: `apps/desktop/src/auth.ts`
+    runs loopback + PKCE with a "Desktop app" client in the main process and keeps the
+    refresh token encrypted with `safeStorage`. Client ID/secret are baked in at build time
+    from `GOOGLE_DESKTOP_CLIENT_ID/SECRET` (env or `~/.config/sobelpdf/google-oauth.env`).
+  - otherwise → `webAuth()`:
+    `sync/authWeb.ts`, code flow + PKCE by full-page redirect (popups break under
+    COOP), finished by `completeSignIn()` at the top of `viewer.ts main()`. The website's
+    `api/auth/{token,refresh,logout}.mjs` (Vercel functions, website repo) hold the client
+    secret; the refresh token lives in an HttpOnly cookie, never in page storage.
+  - Never commit a client secret. The web secret lives only in Vercel env.
+  - `sync/drive.ts`: Drive v3 over fetch. appDataFolder `settings.json` +
+    `doc-<fp>.json`; PDFs in a visible `sobelpdf` folder tagged `appProperties.fp`.
+  - `sync/merge.ts`: pure three-way merges (annotations by id with tombstones,
+    settings per dot-path). Test with tsx before changing it.
+  - `sync/engine.ts` (`syncEngine`): bookkeeping in IndexedDB `sobelpdf-sync`, one Drive
+    job at a time. Hooks: `annot.onSaved` → `noteAnnots`, view saver → `noteView`,
+    `recordRecent` → `noteInfo`, `beforeOpen(fp)` inside `pdf.load`, `attach()` +
+    `annot.applyRemote()` for live merges, `ensurePdf` uploads local PDFs. Device-only
+    settings (`DEVICE_ONLY`) never sync. Stored annotation/view/settings formats are
+    untouched; new annotation ids are `a-<n>-<tag>` so two devices don't collide.
+  - UI: `ui/syncPanel.ts` (Settings → Sync & account), home cloud button and badges.
 
 - **`core/schema.ts` is the single source of truth.** It defines `AppSettings`,
   `DEFAULT_SETTINGS` and `COMMANDS` (the command catalogue with default keys).
@@ -169,6 +210,15 @@ check behaviour, load `apps/extension/dist/` unpacked in `chrome://extensions`.
   `ui.toolbarItems.<key>`. Position comes from `ui.toolbarPosition` (`bottom` | `left`),
   mirrored on `body[data-toolbar]` for popovers and tooltips (they open beside a left
   bar).
+- **Phones** (`ui/quickMenu.ts`, `COMPACT_QUERY`): `body.compact-ui` hides the main face;
+  a page pill and a round + button stand in, + opens a grid of labelled actions (add a
+  tile to `TILES` when a command matters on a phone). Sub-toolbars still use the dock,
+  always at the bottom. Use `isFullscreen()` / `setFullscreen()` from the platform
+  module, never `document.fullscreenElement` directly.
+  - Page spacing comes from `--page-gap` / `--page-gutter` on `.pdf-scroll` (tight on
+    phones); `fitFor` reads the gutter, so change it in CSS only.
+  - Panels close with a swipe (`swipeToDismiss` in `ui/gestures.ts`): the sidebar and
+    settings to the left, the action grid down. Use it for any new slide-in panel.
 - **Settings UI** lives in `ui/settingsView.ts` (`mountSettings(root)`, scoped to its
   root). It is shown in the reader by `ui/settingsDrawer.ts` (there is no Options page;
   the popup is only the on/off switch, `general.enabled`). Add controls to `SECTIONS`.

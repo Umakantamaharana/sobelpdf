@@ -2,7 +2,8 @@
  * viewer.ts — Entry point for the reader page.
  *
  * Boots the settings engine, loads the PDF named in ?file=, then wires the
- * render engine, dark-mode engine, command handlers, keyboard engine, toolbar,
+ * render engine, dark-mode engine, command handlers, keyboard engine, toolbar
+ * (and the phone quick menu, ui/quickMenu.ts),
  * and command palette together. This is the file that turns command ids into
  * real behavior by registering handlers on the CommandRegistry.
  */
@@ -18,7 +19,8 @@ import { AnnotationManager } from './annotations';
 import { printDocument, isPreparingPrint, cancelPrint, installPrintGuard } from './print';
 import { TtsController } from './tts';
 import { Toolbar } from '../ui/toolbar';
-import { platform } from '../platform';
+import { QuickMenu } from '../ui/quickMenu';
+import { platform, isFullscreen, setFullscreen } from '../platform';
 import { HomeScreen } from '../ui/home';
 import {
   getRecent, putRecent, touchRecent, removeRecent, loadRecentFile, grantRecentAccess, stashPending, takePending,
@@ -31,6 +33,7 @@ import { installTooltips } from '../ui/tooltip';
 import { dock } from '../ui/dock';
 import { dismiss } from '../ui/motion';
 import { SettingsDrawer } from '../ui/settingsDrawer';
+import { syncEngine } from '../sync/engine';
 
 /** In-reader settings panel (left slide-in), created on boot. */
 let settingsDrawer: SettingsDrawer;
@@ -41,6 +44,17 @@ import './viewer.css';
 async function main() {
   await settings.init();
 
+  // Back from Google's sign-in page (sync/authWeb.ts): finish, then return to
+  // where the user was. Nothing else runs on this page load.
+  if (platform.auth?.completeSignIn && new URLSearchParams(location.search).has('state')) {
+    try {
+      if (await platform.auth.completeSignIn()) return;
+    } catch (err) {
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast(err instanceof Error ? err.message : String(err)), 600);
+    }
+  }
+
   // Apply the saved theme instantly on load (no cross-fade from light to dark).
   document.body.classList.add('theme-boot');
   installTooltips();
@@ -50,6 +64,7 @@ async function main() {
   const search = new SearchController(pdf);
   const annot = new AnnotationManager(pdf, toast);
   const toolbar = new Toolbar(commands);
+  const quick = new QuickMenu(commands, scroll);
   settingsDrawer = new SettingsDrawer();
   new AnnotationBar(commands, annot);
   new SidebarPanel(pdf);
@@ -64,7 +79,18 @@ async function main() {
   // Keep toolbar status + layout attributes in sync with the render state.
   pdf.onChange((s) => {
     toolbar.updateStatus(s);
+    quick.updateStatus(s);
     scroll.dataset.layout = s.layout;
+  });
+
+  // Android Back (apps/web/native.ts): close the topmost layer if there is one.
+  window.addEventListener('sobelpdf:back', (e) => {
+    if (quick.isOpen()) quick.close();
+    else if (isFullscreen()) setFullscreen(false);
+    else if (settingsDrawer.isOpen()) settingsDrawer.close();
+    else if (dock().top() !== 'main') void commands.dispatch('app.escape');
+    else return;
+    e.preventDefault();
   });
 
   // After a link / contents jump, say where we went and how to come back.
@@ -82,6 +108,21 @@ async function main() {
   pdf.state.rotation = settings.get('viewing.defaultRotation');
 
   registerCommands(pdf, dark, palette, search, annot, display, tts, toolbar);
+
+  // Google Drive sync (sync/engine.ts): annotations saved here go up after a
+  // few seconds; merged results from Drive repaint the open document.
+  if (syncEngine) {
+    void syncEngine.start();
+    annot.onSaved((a) => {
+      if (pdf.getDocument()) void syncEngine!.noteAnnots(pdf.fingerprint(), a);
+    });
+    let shown = '';
+    syncEngine.onChange(() => {
+      const msg = syncEngine!.status === 'signed-out' || syncEngine!.status === 'error' ? syncEngine!.error : '';
+      if (msg && msg !== shown) toast(msg);
+      shown = msg;
+    });
+  }
   installPrintGuard(pdf, annot, toast);
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('theme-boot')));
 
@@ -155,8 +196,11 @@ async function main() {
     openUrl: (url) => location.assign(readerUrl({ file: url })),
     openRecent: async (item) => {
       if (item.source === 'url' && item.url) return location.assign(readerUrl({ file: item.url }));
+      // Only Google Drive has it: the reader downloads it on the next page.
+      if (item.source === 'drive') return location.assign(readerUrl({ recent: item.fp }));
       // Ask for file access now, while the click still counts as a user gesture.
       if (!(await grantRecentAccess(item.fp))) {
+        if (item.driveId && syncEngine?.account) return location.assign(readerUrl({ recent: item.fp }));
         toast(`Couldn't reopen "${item.name}" — choose it again`);
         await removeRecent(item.fp);
         void home.pickFile();
@@ -185,6 +229,13 @@ async function main() {
     if (item?.source === 'url' && item.url) return void location.replace(readerUrl({ file: item.url }));
     const file = item ? await loadRecentFile(recentFp) : null;
     if (item && file) return openLocal(pdf, annot, file, null, item.name);
+    if (item?.driveId) {
+      const fromDrive = await downloadFromDrive(item.driveId, item.name);
+      if (fromDrive) {
+        await putRecent({ ...item, source: 'none', openedAt: Date.now() }, fromDrive);
+        return openLocal(pdf, annot, fromDrive, null, item.name);
+      }
+    }
     toast('That file is no longer available — choose it again');
     history.replaceState(null, '', readerUrl({}));
   } else {
@@ -353,10 +404,50 @@ async function recordRecent(
       /* storage blocked: the copy still shows in recent files */
     }
   }
-  if (prev?.thumb) return;
+  if (prev?.thumb) return void syncEngine?.noteInfo(fp, { thumb: prev.thumb });
   await pdf.whenIdle();
   const thumb = await makeThumb(pdf);
-  if (thumb) await touchRecent(fp, { thumb });
+  if (thumb) {
+    await touchRecent(fp, { thumb });
+    void syncEngine?.noteInfo(fp, { thumb });
+  }
+}
+
+/**
+ * Drive sync: describe the open document (name, pages, link) and, for a PDF
+ * from this device, upload it once so other devices can open it too.
+ */
+function noteForSync(pdf: PDFViewer, name: string, url: string): void {
+  if (!syncEngine?.account) return;
+  const fp = pdf.fingerprint();
+  const remote = !url.includes('/_capacitor_content_/') && /^https?:/i.test(url);
+  void syncEngine.noteInfo(fp, { name, pageCount: pdf.state.pageCount, url: remote ? url : undefined });
+  if (!remote) {
+    void pdf.whenIdle().then(() =>
+      syncEngine!.ensurePdf(fp, name, async () => {
+        const data = await pdf.getDocument()?.getData().catch(() => null);
+        return data ? new Blob([data as BlobPart], { type: 'application/pdf' }) : null;
+      }),
+    );
+  }
+}
+
+/** Fetch a PDF that only Google Drive has, with the loading pill showing. */
+async function downloadFromDrive(driveId: string, name: string): Promise<File | null> {
+  if (!syncEngine?.account) return null;
+  const wrap = document.getElementById('loading');
+  const pill = wrap?.querySelector<HTMLElement>('.load-pill');
+  wrap?.querySelector<HTMLElement>('.load-progress')?.classList.add('is-indeterminate');
+  if (wrap && pill) {
+    wrap.hidden = false;
+    pill.textContent = 'Downloading from Google Drive…';
+  }
+  try {
+    const blob = await syncEngine.downloadPdf(driveId);
+    return blob ? new File([blob], name || 'document.pdf', { type: 'application/pdf' }) : null;
+  } finally {
+    if (wrap) wrap.hidden = true;
+  }
 }
 
 /** Small JPEG of page 1 for the home screen (rendered off-screen, ~220 px wide). */
@@ -547,8 +638,9 @@ function registerCommands(
     'nav.forward': () => pdf.forward(),
     'nav.lastPage': () => pdf.lastPage(),
     'nav.gotoPage': () => {
-      const n = Number(prompt('Go to page:', String(pdf.state.page)));
-      if (!Number.isNaN(n)) void pdf.goToPage(n);
+      const v = prompt('Go to page:', String(pdf.state.page));
+      const n = Number(v);
+      if (v?.trim() && Number.isInteger(n)) void pdf.goToPage(n); // Cancel leaves the page alone
     },
     'nav.scrollDown': () => pdf.scrollBy(window.innerHeight * 0.9),
     'nav.scrollUp': () => pdf.scrollBy(-window.innerHeight * 0.9),
@@ -649,8 +741,7 @@ async function toggleSetting(path: string) {
 }
 
 function togglePresentation() {
-  if (document.fullscreenElement) void document.exitFullscreen();
-  else void document.documentElement.requestFullscreen().catch(() => {});
+  setFullscreen(!isFullscreen());
 }
 
 const RAW_SCHEME_RE = /^(?:https?|file|blob|data):/i;
@@ -746,6 +837,8 @@ async function openDocument(
     await pdf.load(
       url,
       async (fp) => {
+        // Drive sync: pull this document's annotations and page first (briefly).
+        await syncEngine?.beforeOpen(fp);
         const saved = await platform.local.get<{ page?: number; fit?: FitMode; scale?: number }>(viewKey(fp));
         if (saved) {
           if (settings.get<boolean>('general.rememberLastPage') && saved.page) pdf.state.page = saved.page;
@@ -770,10 +863,12 @@ async function openDocument(
       },
     );
     await annot.load();
+    syncEngine?.attach({ fp: pdf.fingerprint(), annots: () => annot.getAll(), apply: (a) => annot.applyRemote(a as never) });
     annot.fileName = displayName ?? filenameFromUrl(url);
     void pdf.getTitle(displayName ?? filenameFromUrl(url)).then((title) => {
       document.title = title ? `${title} — sobelpdf` : 'sobelpdf';
       void recordRecent(pdf, displayName ?? (filenameFromUrl(url) || title), url, local);
+      noteForSync(pdf, displayName ?? (filenameFromUrl(url) || title), url);
     });
   } finally {
     if (loadWrap) loadWrap.hidden = true;
@@ -788,6 +883,7 @@ async function openDocument(
       if (!pdf.getDocument()) return;
       const { page, fit, scale } = pdf.state;
       void platform.local.set({ [viewKey(pdf.fingerprint())]: { page, fit, scale } });
+      void syncEngine?.noteView(pdf.fingerprint());
       void touchRecent(pdf.fingerprint(), { page, pageCount: pdf.state.pageCount, openedAt: Date.now() });
     };
     viewSaver = () => {

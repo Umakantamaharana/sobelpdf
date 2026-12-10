@@ -306,6 +306,8 @@ Change them only with a migration.
 | View-state key `sobelpdf.view.<fingerprint>` → `{ page, fit, scale }` | `viewer/viewer.ts` | Additive only. |
 | Web storage: IndexedDB `sobelpdf` (store `kv`, same keys as above) | `platform/index.ts` | Don't rename the database or store. |
 | Recents: IndexedDB `sobelpdf-recents` (`items` keyed by `fp`, `files`) | `core/recents.ts` | Additive fields only; schema changes need an IndexedDB version upgrade. |
+| Drive sync files: appData `settings.json` `{v,values,at,updatedAt}`, `doc-<fp>.json` `{v,fp,annots,at,tombs,view,…}`; PDF `appProperties.fp` | `sync/engine.ts`, `sync/drive.ts` | Live in users' Drives: additive only, bump `v` + read old versions for changes. |
+| Sync bookkeeping: IndexedDB `sobelpdf-sync` (`kv`) | `sync/engine.ts` | Can be rebuilt (a full re-sync), but keep the name. |
 | Web app URL `/app/` and manifest `id` | `apps/web/public/manifest.webmanifest` | Installed apps are identified by `id`; changing it makes a new app. |
 | `ui.toolbarPosition` values (`bottom`, `left`) and `ui.toolbarItems` keys | `schema.ts` | Add new items/positions; don't rename existing ones. |
 | Command ids | `COMMANDS` in `schema.ts` | Persisted in custom keymaps: never rename or reuse, only append. |
@@ -346,6 +348,19 @@ be renamed at any time.
    responsive, words are highlighted, no gaps between sentences.
 9. Settings: switch the voice to CPU and back; change a shortcut and test it.
 10. Check the console for errors.
+11. Phone (390 px window or the Android app): page pill + round + button instead of the
+    toolbar; + opens the grid; Night mode / Annotate / Full screen from it; Back closes
+    the grid, then the sub-toolbar or full screen, then the document. Android: the page
+    never runs under the status bar, and the bar colour follows the theme. The page
+    fills the width (thin gutter, small gaps); swipe left closes the sidebar (or tap
+    the dimmed page) and Settings; swipe down closes the grid.
+12. Store install (or turn off "Allow access to file URLs"): the first-run tab and the
+    popup offer "Turn on"; with it on, a PDF opened from the file manager opens in
+    sobelpdf.
+13. Drive sync (web app built with a client ID): Settings → Sign in with Google; open a
+    local PDF and annotate; in another browser/profile sign in: the document shows in
+    Recent with a cloud mark, opens from Drive with the annotations; edits on either side
+    reach the other within ~10 s (or on reload). Sign out; Delete synced data.
 
 ---
 
@@ -405,6 +420,7 @@ Load `apps/extension/dist/` unpacked once more and run the smoke test before upl
 | `declarativeNetRequest` | Opens links to `.pdf` files in the extension's PDF viewer instead of the default viewer. |
 | `webRequest` | Inspects response `Content-Type` headers on top-level navigations so PDFs without a `.pdf` URL extension (such as arXiv or IEEE Xplore) also open in the viewer. |
 | `contextMenus` | Adds "Open in sobelpdf" to the right-click menu for PDF links. |
+| `identity` | Lets the user sign in with Google (optional) to sync their own settings, annotations and PDFs to their own Google Drive. Used only when the user presses "Sign in with Google". |
 | Host permission `<all_urls>` | The reader must fetch and display PDF files from whichever website the user opens them on. Content is processed locally and never transmitted. |
 
 **Distribution**
@@ -472,7 +488,8 @@ Next, in order:
   (electron-builder needs it).
 - `npm run desktop:start` runs it from source; `npm run desktop:dist` builds
   `apps/desktop/release/sobelpdf-<v>-x86_64.AppImage`, `sobelpdf_<v>_amd64.deb` and
-  `sobelpdf-<v>.x86_64.rpm`. The rpm needs `source ~/.local/opt/rpm/env.sh` first
+  `sobelpdf-<v>.x86_64.rpm`, plus a portable `sobelpdf-<v>.tar.gz` (unpack, run
+  `./sobelpdf`). Snap, Flatpak and pacman need system tools not installed here. The rpm needs `source ~/.local/opt/rpm/env.sh` first
   (rpmbuild extracted from Ubuntu debs into the user's home, no sudo).
 - Windows (NSIS installer) and macOS (dmg, arm64 + x64): GitHub → Actions → "Desktop app" →
   Run workflow (or push a `v*` tag); installers are the run's artifacts. All unsigned:
@@ -486,6 +503,43 @@ Next, in order:
   launch hands its file to the running window, no navigation away from the app.
   Unpacked build, AppImage and from-source all pass. Not yet tried on a real desktop
   session, Windows or macOS.
+
+## Google Drive sync (all apps)
+
+- Code: `packages/reader/src/sync/` (see CLAUDE.md), UI `ui/syncPanel.ts`, website
+  functions `sobelpdf-chrome-extension/api/auth/*.mjs`. Web client ID is the default in
+  `sync/config.ts` (public); `SYNC_PUBLIC = false` keeps the web UI behind
+  `?sync-preview=1` until the consent screen is published.
+- Google Cloud (Google Auth Platform → Clients), one client per shell:
+  - **Web application**: origins `https://sobelpdf.stirixo.com`, `http://localhost:8796`;
+    redirects `https://sobelpdf.stirixo.com/app/`, `http://localhost:8796/app/` **and**
+    `https://mhiodncllncjjeoneicdgbamklejgpkn.chromiumapp.org/` (the extension). Secret in
+    Vercel env `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and
+    `~/.config/sobelpdf/google-oauth.env`.
+  - **Android**: package `com.stirixo.sobelpdf`, one client per signing key: upload key
+    `D8:0F:CF:C3:6C:97:11:B3:59:4D:32:2F:21:BA:32:A7:E9:2F:61:74`, debug key
+    `46:1B:5D:76:BB:7E:5D:8D:D6:69:7B:C4:65:C5:54:50:EE:37:44:BC`, and the Play App
+    Signing key (Play Console → App integrity) once the app is on Play.
+  - **Desktop app**: ID + secret in `~/.config/sobelpdf/google-oauth.env` as
+    `GOOGLE_DESKTOP_CLIENT_ID` / `GOOGLE_DESKTOP_CLIENT_SECRET` and as GitHub Actions
+    secrets of the same names (`.github/workflows/desktop.yml`). Google treats a desktop
+    secret as non-confidential; it ships in the app. Without them the desktop build hides
+    sync.
+  - Consent screen: External, scopes `openid email profile drive.file drive.appdata`
+    (all non-sensitive). In Testing only test users can sign in and sessions expire after
+    7 days; publish + brand verification before setting `SYNC_PUBLIC = true`.
+- **Extension ID / `key`:** `manifest.json` carries a dev `key` (private key
+  `~/.config/sobelpdf/extension-key.pem`, never commit it) so the unpacked ID is
+  `mhiodncllncjjeoneicdgbamklejgpkn`. The Chrome Web Store assigns its own ID at the first
+  upload. Then copy the public key from the dashboard's Package tab into `key` (so unpacked
+  builds share the store ID) and add `https://<store-id>.chromiumapp.org/` to the Web
+  client's redirects. Until then sign-in works only in the unpacked dev build.
+- Privacy policy section "Google Drive sync" (website `privacy.html#sync`) includes the
+  Limited Use statement Google's verification asks for.
+- Tested with a fake Google: web two-profile e2e (32 checks), extension ↔ web cross-sync
+  (10), desktop loopback flow with a fake Electron (10), merge logic (19). Android: the
+  emulator reaches Google's real sign-in screen; cancel is reported. Not yet tried against
+  real Google accounts end to end.
 
 ## Android app (Capacitor)
 

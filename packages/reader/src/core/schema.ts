@@ -183,6 +183,16 @@ export interface AppSettings {
     /** Overrides keyed by command id. Missing id => use the command's defaultKeys. */
     keymap: Record<string, KeyBinding>;
   };
+
+  /** Google Drive sync (sync/engine.ts). Device-only: never synced itself. */
+  sync: {
+    /** On after signing in; off = signed in but paused, or signed out. */
+    enabled: boolean;
+    settings: boolean;
+    annotations: boolean;
+    /** Upload PDFs opened from this device to the "sobelpdf" Drive folder. */
+    pdfs: boolean;
+  };
 }
 
 /** A user-triggerable action. The Command Palette and ShortcutManager both read this. */
@@ -368,4 +378,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
     ignoreWhenTypingInInputs: true,
     keymap: {},
   },
+  sync: { enabled: false, settings: true, annotations: true, pdfs: true },
 };

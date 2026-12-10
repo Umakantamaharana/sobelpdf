@@ -26,7 +26,7 @@ fileAssociations:
     mimeType: application/pdf
     role: Viewer
 linux:
-  target: [AppImage, deb, rpm]
+  target: [AppImage, deb, rpm, tar.gz]
   category: Office
   icon: build/icons
   executableName: sobelpdf

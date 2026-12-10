@@ -11,6 +11,7 @@
  * (like Edge) and shows the mode it will switch to. Download opens a small
  * menu (with / without annotations) when the document has annotations, and
  * downloads the original directly when it has none (`file.download`).
+ * On phones this face is hidden and ui/quickMenu.ts stands in for it.
  */
 
 import { CommandRegistry } from '../core/commands';
@@ -18,8 +19,10 @@ import { settings } from '../core/settings';
 import { AppSettings, ToolbarItems } from '../core/schema';
 import { ViewerState } from '../viewer/pdfViewer';
 import { icon } from './icons';
+import { isFullscreen } from '../platform';
 import { dock } from './dock';
 import { dismiss } from './motion';
+import { COMPACT_QUERY } from './quickMenu';
 
 interface Btn {
   cmd: string;
@@ -89,7 +92,7 @@ const TOGGLE_STATE: Record<string, () => boolean> = {
   'annot.toggleMode': () => dock().isOpen('annot'),
   'dark.panel': () => dock().isOpen('display'),
   'tts.playPause': () => dock().isOpen('tts'),
-  'view.presentation': () => !!document.fullscreenElement,
+  'view.presentation': () => isFullscreen(),
 };
 
 const LAYOUT_ICON: Record<string, string> = {
@@ -108,6 +111,7 @@ export class Toolbar {
   private toggles = new Map<string, HTMLButtonElement>();
   private moreBtn: HTMLButtonElement;
   private menu: HTMLDivElement | null = null;
+  private compact = matchMedia(COMPACT_QUERY);
 
   constructor(registry: CommandRegistry) {
     this.registry = registry;
@@ -167,6 +171,7 @@ export class Toolbar {
     this.applyUi(settings.get<AppSettings['ui']>('ui'));
     this.refreshToggles();
     settings.subscribe('ui', () => this.applyUi(settings.get('ui')));
+    this.compact.addEventListener('change', () => this.applyUi(settings.get('ui')));
   }
 
   private makeButton(b: Btn): HTMLButtonElement {
@@ -190,7 +195,8 @@ export class Toolbar {
     if (this.el.classList.contains('is-hidden') !== hidden) dock().pulse();
     this.el.classList.toggle('is-hidden', hidden);
     this.el.inert = hidden;
-    const pos = ui.toolbarPosition === 'left' ? 'left' : 'bottom';
+    // Phones (ui/quickMenu.ts) always keep sub-toolbars at the bottom.
+    const pos = ui.toolbarPosition === 'left' && !this.compact.matches ? 'left' : 'bottom';
     dock().el.dataset.position = pos;
     document.body.dataset.toolbar = pos;
     this.el.dataset.density = ui.density;
@@ -379,7 +385,7 @@ export class Toolbar {
     }
     const fs = this.buttons.get('view.presentation');
     if (fs) {
-      const on = !!document.fullscreenElement;
+      const on = isFullscreen();
       if (fs.dataset.state !== String(on)) {
         fs.dataset.state = String(on);
         fs.innerHTML = icon(on ? 'minimize' : 'maximize');

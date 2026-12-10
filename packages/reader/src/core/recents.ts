@@ -9,11 +9,15 @@
  *    FileSystemFileHandle where the browser supports it, otherwise a copy of
  *    the file (only up to MAX_COPY_BYTES; bigger files must be picked again).
  *
- * Everything stays on this device. Turning off Settings → General → "Show
+ * With Drive sync on (sync/engine.ts), documents read on other devices are
+ * added here too, and a PDF only Drive has is downloaded when opened.
+ *
+ * Turning off Settings → General → "Show
  * recent files" stops recording; "Clear" on the home screen deletes it all.
  */
 
-export type RecentSource = 'url' | 'handle' | 'copy' | 'none';
+/** 'drive': synced from another device; only Google Drive has the file (driveId). */
+export type RecentSource = 'url' | 'handle' | 'copy' | 'none' | 'drive';
 
 export interface RecentItem {
   fp: string;
@@ -25,6 +29,8 @@ export interface RecentItem {
   pageCount: number;
   openedAt: number;
   thumb?: string;
+  /** Drive file id of the PDF, when Drive sync uploaded it (sync/engine.ts). */
+  driveId?: string;
 }
 
 const DB = 'sobelpdf-recents';

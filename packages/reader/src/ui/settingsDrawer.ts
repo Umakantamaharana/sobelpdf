@@ -4,12 +4,13 @@
  * Opening settings no longer leaves the document: the panel slides in from the
  * left over the page (with a soft scrim), hosts the shared settings UI
  * (ui/settingsView.ts) and applies changes live. Close with ×, Esc, a click on
- * the scrim, or the settings command again. Mounted lazily on first open.
+ * the scrim, a swipe to the left (touch), or the settings command again. Mounted lazily on first open.
  */
 
 import { mountSettings } from './settingsView';
 import { setOpen } from './motion';
 import { icon } from './icons';
+import { swipeToDismiss } from './gestures';
 
 export class SettingsDrawer {
   private el: HTMLElement;
@@ -45,6 +46,7 @@ export class SettingsDrawer {
     });
     setOpen(this.el, false);
     setOpen(this.scrim, false);
+    swipeToDismiss(this.el, 'left', () => this.close());
     document.body.append(this.scrim, this.el);
   }
 

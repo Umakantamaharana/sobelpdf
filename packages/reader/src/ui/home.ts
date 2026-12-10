@@ -8,7 +8,12 @@
  *  - Open file (Ctrl+O), drop a PDF anywhere on the window, or paste a link;
  *  - a grid of recent documents (thumbnail, name, page, when) — each can be
  *    removed, or all cleared;
- *  - a quiet "Install app" button when the browser offers installation.
+ *  - a quiet "Install app" button when the browser offers installation;
+ *  - with Google Drive sync on: documents read on other devices appear in
+ *    Recent (a cloud mark when only Drive has the file), a cloud button shows
+ *    the sync status, and the list refreshes after each sync;
+ *  - extension: a notice while "Allow access to file URLs" is off, since then
+ *    PDFs opened from the computer stay in Chrome's own viewer.
  *
  * Recents live in core/recents.ts (this device only). The screen itself holds
  * no document state: picking something calls back into viewer.ts.
@@ -16,8 +21,11 @@
 
 import { listRecents, removeRecent, clearRecents, RecentItem } from '../core/recents';
 import { settings } from '../core/settings';
+import { platform } from '../platform';
 import { icon } from './icons';
 import { dismiss } from './motion';
+import { syncEngine } from '../sync/engine';
+import { syncStatusText } from './syncPanel';
 
 export interface HomeActions {
   openFile(file: File, handle?: FileSystemFileHandle | null): void;
@@ -74,6 +82,19 @@ export class HomeScreen {
     this.dropOverlay.innerHTML = `<div>${icon('download')}<p>Drop to open</p></div>`;
     this.dropOverlay.hidden = true;
     document.body.appendChild(this.dropOverlay);
+
+    // A sync that finishes while the home screen is up may have brought documents.
+    let was = syncEngine?.status;
+    syncEngine?.onChange(() => {
+      const now = syncEngine!.status;
+      if (this.isShown() && was === 'syncing' && now !== 'syncing') void this.render();
+      const chip = this.root.querySelector<HTMLElement>('.home-sync');
+      if (chip) {
+        chip.dataset.status = now;
+        chip.title = syncStatusText(now, syncEngine!.lastSync, syncEngine!.error);
+      }
+      was = now;
+    });
   }
 
   /** Window-wide drag & drop of PDFs (also works while a document is open). */
@@ -154,17 +175,21 @@ export class HomeScreen {
     const remember = settings.get<boolean>('general.recentFiles') !== false;
     const items = remember ? await listRecents() : [];
     const [last, ...rest] = items;
+    const noFileAccess = platform.fileAccess ? !(await platform.fileAccess.allowed()) : false;
     const fmtPage = (r: RecentItem) =>
       r.pageCount ? `Page ${Math.min(r.page, r.pageCount)} of ${r.pageCount}` : `Page ${r.page}`;
     const pct = (r: RecentItem) => (r.pageCount > 1 ? Math.round(((r.page - 1) / (r.pageCount - 1)) * 100) : 0);
     const thumb = (r: RecentItem) =>
-      r.thumb ? `<img src="${r.thumb}" alt="" draggable="false">` : `<div class="home-thumb-empty">${icon('files')}</div>`;
+      (r.thumb ? `<img src="${r.thumb}" alt="" draggable="false">` : `<div class="home-thumb-empty">${icon('files')}</div>`) +
+      (r.source === 'drive' ? `<span class="home-cloud" title="In your Google Drive">${icon('cloud')}</span>` : '');
+    const synced = !!syncEngine?.account && settings.get<boolean>('sync.enabled');
 
     this.root.innerHTML = `
       <header class="home-top">
         <div class="home-brand">${MARK}<span><b>sobel</b>pdf</span></div>
         <div class="home-top-actions">
           <button type="button" class="home-install" ${installEvent ? '' : 'hidden'} title="Install sobelpdf as an app">${icon('download')}<span>Install app</span></button>
+          ${synced ? `<button type="button" class="home-icon-btn home-sync" data-cmd="app.settings" data-status="${syncEngine!.status}" title="${esc(syncStatusText(syncEngine!.status, syncEngine!.lastSync, syncEngine!.error))}" aria-label="Sync status">${icon('cloud')}</button>` : ''}
           <button type="button" class="home-icon-btn" data-cmd="dark.toggle" title="Night mode (Shift+D)" aria-label="Night mode">${icon('moon')}</button>
           <button type="button" class="home-icon-btn" data-cmd="app.settings" title="Settings (Ctrl+,)" aria-label="Settings">${icon('settings')}</button>
         </div>
@@ -182,6 +207,17 @@ export class HomeScreen {
             </form>
           </div>
         </section>
+
+        ${
+          noFileAccess
+            ? `<section class="home-notice" role="note">
+          ${icon('shield')}
+          <div><b>Open PDFs from your computer</b>
+          <span>Chrome keeps local PDFs in its own viewer until you turn on <q>Allow access to file URLs</q> for sobelpdf.</span></div>
+          <button type="button" class="home-primary" data-act="file-access">Turn on</button>
+        </section>`
+            : ''
+        }
 
         ${
           last
@@ -236,9 +272,14 @@ export class HomeScreen {
         }
       </div>
 
-      <footer class="home-foot">${icon('shield')}<span>Your files never leave this device. No account, no upload.</span></footer>`;
+      <footer class="home-foot">${icon('shield')}<span>${
+        synced
+          ? 'Synced through your own Google Drive. Nothing is stored on our servers.'
+          : 'Your files never leave this device. No account, no upload.'
+      }</span></footer>`;
 
     this.root.querySelector('[data-act="pick"]')!.addEventListener('click', () => void this.pickFile());
+    this.root.querySelector('[data-act="file-access"]')?.addEventListener('click', () => platform.fileAccess?.openSettings());
     this.root.querySelector<HTMLFormElement>('.home-url')!.addEventListener('submit', (e) => {
       e.preventDefault();
       const v = (new FormData(e.target as HTMLFormElement).get('url') as string).trim();
